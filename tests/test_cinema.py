@@ -16,18 +16,32 @@ with sync_playwright() as p:
         errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
         page.add_script_tag(path=str(ROOT/'static/app.js'))
         page.evaluate("showRoom();$('empty').hidden=true; $('sharedMovie').hidden=false; $('video').hidden=true;")
+        page.evaluate("renderDots('localSignal',{rtt:80,loss:0,jitter:4});renderDots('remoteSignal',{rtt:140,loss:4,jitter:8})")
+        assert page.locator('#localSignal .lit').count()==5
+        assert page.locator('#remoteSignal .lit').count()==2
+        assert page.locator('#localSignal i').count()==5
+        assert page.locator('#remoteSignal i').count()==5
+        assert page.evaluate('signalLevel({})')==0
+        assert page.evaluate('targetTier(900000)')==0
+        assert page.evaluate('targetTier(10000000)')==4
+        assert page.evaluate('adaptTier(900000,0)')==False
+        assert page.evaluate('adaptTier(900000,0)')==True
+        assert page.evaluate('autoTier')==0
+        assert page.evaluate('Array.from({length:5},()=>adaptTier(10000000,0)).at(-1)')==True
+        assert page.evaluate('autoTier')==1
+        print('PASS: five-dot scoring and adaptive quality hysteresis')
         # Force voice-only first to verify cinema mode always retains both cameras.
         page.locator('#layout').click();page.locator('#layout').click();assert not page.locator('#cameras').is_visible()
         def assert_cinema():
             page.wait_for_function("document.querySelector('#cinema').classList.contains('immersive') && (document.fullscreenElement?.id==='cinema'||document.querySelector('#cinema').classList.contains('pseudo-fullscreen'))")
             for selector in ['#controls','#network','.top','#sourceForm','.camlabel','.camstatus','#toast']:
                 assert not page.locator(selector).first.is_visible(),selector
-            for selector in ['#remoteCam','#localCam','#sharedMovie']:
+            for selector in ['#remoteCam','#localCam','#sharedMovie','#localSignal','#remoteSignal']:
                 assert page.locator(selector).is_visible(),selector
             dimensions=page.locator('#stage').evaluate('(e)=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height,innerWidth,innerHeight]}')
             assert all(abs(v)<2 for v in [dimensions[0],dimensions[1],dimensions[2]-dimensions[4],dimensions[3]-dimensions[5]]),dimensions
         page.locator('#fullscreen').click();assert_cinema();page.wait_for_function('!cinemaTransition');print('Fullscreen',width,height,page.evaluate('document.fullscreenElement?.id || "viewport fallback"'))
-        page.keyboard.press('f');page.wait_for_function('!cinemaActive()');assert page.locator('#network').is_visible();assert not page.locator('#cameras').is_visible()
+        page.keyboard.press('f');page.wait_for_function('!cinemaActive()');assert page.locator('#settings').is_visible();assert not page.locator('#network').is_visible();assert not page.locator('#cameras').is_visible()
         # Force unsupported/denied native fullscreen to test fallback and alternate exit.
         page.evaluate("cinema.requestFullscreen=async()=>{throw Error('denied')}; cinema.webkitRequestFullscreen=undefined")
         page.locator('#fullscreen').click();assert_cinema();page.wait_for_function('!cinemaTransition')

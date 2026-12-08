@@ -1,3 +1,12 @@
+# TwoSeats v6 — Minimal cinema & adaptive streaming
+
+- Apple-inspired dark layout, smaller header, simplified source controls, and collapsed **Audio & connection** diagnostics. Existing audio recovery controls and all playback modes remain available.
+- Five tiny dots on each camera remain visible in immersive fullscreen. More lit dots indicate better estimated connection health (server round-trip time and available media packet-loss/jitter samples); 0 lit dots means no fresh measurement. These are not Wi-Fi signal strength, bandwidth tests, or proof of which viewer caused a network problem.
+- Default **Auto · cinema** uses native WebRTC congestion control plus five application-level bitrate ceilings (0.9–6.5 Mbps). The upper tiers prefer native resolution and up to 24 fps; very weak links may reduce resolution and frame rate. Manual HD/sharp remains available up to 8 Mbps/30 fps. All rates are ceilings, not guaranteed speeds. Camera capture is smaller and sender bitrate is capped to reserve bandwidth for the movie; voice and movie audio have separate sender ceilings. Browsers may ignore or reject some optional sender settings, in which case their native behavior applies. No source quality enhancement or DRM bypass is provided.
+- Auto quality uses estimated outgoing media capacity where the browser exposes it, and fresh peer loss when available. It changes down after two adverse samples, up one tier after five favorable samples, avoiding rapid quality changes. A weaker connection cannot maintain the same resolution and frame rate indefinitely; adaptive settings trade these off when needed.
+- Deploy `static/app.js`, `static/index.html`, `static/style.css` together (asset version 6). Server, requirements and Render configuration unchanged. Both viewers should hard-refresh and start a fresh room.
+- Tests: JavaScript syntax; existing server suite; isolated Chromium desktop/mobile layout, fullscreen, five-dot state and adaptive-tier logic. Live international throughput, real media capture and audio have not been verified.
+
 # v5 — Immersive cinema fullscreen
 
 - Press the fullscreen button or **F** to fullscreen the cinema container, including both camera overlays. Network, audio, playback controls, labels, alerts and other interface elements are hidden.
@@ -21,7 +30,7 @@ Private two-person movie room with live cameras, host tab streaming, synchronize
 
 ## Start locally
 
-Python 3.11+ required. Extract the ZIP, enter the `twoseats-v3` directory and run:
+Python 3.11+ required. Extract the ZIP, enter the extracted project directory and run:
 
 ```sh
 python -m pip install -r requirements.txt
