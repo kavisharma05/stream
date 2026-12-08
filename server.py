@@ -95,7 +95,7 @@ async def socket(request):
                     if isinstance(target,str) and target!=cid and target in room.clients and isinstance(signal,dict): await room.send(room.clients[target],{'type':'signal','from':cid,'signal':signal})
                     continue
                 if t=='network':
-                    raw=d.get('metrics'); allowed={'rtt':5000,'iceRtt':10000,'up':1000000,'down':1000000,'loss':100,'jitter':10000,'fps':240,'width':10000,'height':10000}
+                    raw=d.get('metrics'); allowed={'rtt':5000,'iceRtt':10000,'up':1000000,'down':1000000,'loss':100,'jitter':10000,'fps':240,'width':10000,'height':10000,'shareRate':1000000,'voiceRate':1000000,'movieAudioRate':1000000}
                     if isinstance(raw,dict):
                         clean={k:round(v,2) for k,v in raw.items() if k in allowed and number(v) and 0<=v<=allowed[k]}
                         await room.broadcast({'type':'network','from':cid,'metrics':clean}); continue

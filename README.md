@@ -1,10 +1,19 @@
-# TwoSeats 2.0 — A cinema for two
+# v4 — Audio recovery update
+
+- Source-tab capture requests `suppressLocalAudioPlayback: false` where supported; full system audio is not requested, reducing feedback/privacy risk.
+- Host preview video remains muted. **Local movie monitor** plays captured movie audio locally when the source tab is silent. It is off by default unless capture settings report suppression. Turn it off if audio doubles.
+- Guest movie audio and incoming partner voice use independent audio elements, with independent volume controls. **Enable all audio** retries both, and **Test speakers** plays a short local-only tone.
+- Audio status distinguishes track availability and playback state; the voice bitrate is received RTP traffic, not proof of audible speech.
+- Deploy server.py and all static files together; v4 asset query strings avoid stale browser code. Both viewers should reload and create a fresh room. Use Chrome/Edge desktop for authorized tab capture with tab audio checked.
+- Server tests and JS syntax passed; browser navigation blocked by environment policy, so real microphone/speaker and screen-share playback must be verified on devices.
+
+# TwoSeats 3.0 — A cinema for two
 
 Private two-person movie room with live cameras, host tab streaming, synchronized direct URLs and per-viewer network diagnostics. No recording or server-side video proxy is implemented. Share only content you have permission to share; the app does not bypass DRM or legal restrictions.
 
 ## Start locally
 
-Python 3.11+ required. Extract the ZIP, enter the `twoseats-v2` directory and run:
+Python 3.11+ required. Extract the ZIP, enter the `twoseats-v3` directory and run:
 
 ```sh
 python -m pip install -r requirements.txt
@@ -21,7 +30,7 @@ Open http://localhost:8080. To test the two seats on one machine, use separate b
 4. She sees your stream inside TwoSeats without loading the source URL. Both can switch on their cameras and microphones, independently adjust call volume, and fullscreen the cinema. If her browser blocks audio autoplay, she clicks **Enable stream audio**. Host preview is muted to avoid double audio; host hears the original tab audio. Use headphones to prevent echo.
 5. Control movie play/pause/seek in the original source tab. All visible changes are streamed. Stop sharing in TwoSeats or through the browser's own share indicator. If the host loses the signaling connection, share capture stops for privacy and the host needs to start sharing again after reconnecting.
 
-Host streaming is one live feed, not frame-locked playback. The guest receives encoded frames after capture, transmission and decoding, so there is unavoidable delay. Adaptive WebRTC congestion control targets smooth delivery; capture requests up to 1080p/30 fps and the share video sender attempts a 5 Mbps maximum bitrate. Actual resolution, FPS and delay depend on browser/device/network. Some protected sites show a black screen and some browsers cannot capture tab audio. This app does not circumvent those protections.
+Host streaming is one live feed, not frame-locked playback. The guest receives encoded frames after capture, transmission and decoding, so there is unavoidable delay. Adaptive WebRTC congestion control targets smooth delivery; capture requests up to 1080p/30 fps and the share video sender attempts an 8 Mbps maximum bitrate in HD/sharp mode. Actual resolution, FPS and delay depend on browser/device/network. Some protected sites show a black screen and some browsers cannot capture tab audio. This app does not circumvent those protections.
 
 ## Synchronized URL mode
 
@@ -54,3 +63,15 @@ node --check static/app.js
 The server tests cover private room limits, synchronized start, buffering, pause/seek, stale command rejection, reconnect, signaling, host-sharing exclusivity, URL privacy in host mode, validated telemetry, and share-stop/disconnect cleanup.
 
 Optional browser smoke test: install `playwright`, Chromium and ffmpeg, then run `python tests/browser_test.py` (set `CHROMIUM_PATH` if using system Chromium). It tests direct URL synchronization, camera calling and fullscreen in two profiles. In this build environment Chromium rejected local navigation with `ERR_BLOCKED_BY_ADMINISTRATOR`; browser behavior, tab capture, actual media metrics, and India–Germany performance remain unverified. For host capture, also manually test the browser picker, shared audio, guest playback, network panel, stop sharing, and recovery over two actual devices. No zero-lag or bug-free guarantee is made.
+
+## Version 3.0: media reliability update
+
+Replace `server.py`, `static/index.html`, `static/app.js` and `static/style.css` in your existing repository, commit, push and redeploy. Both participants must reload and create a fresh room after the deployment. Do not mix old and new clients.
+
+- Dedicated incoming voice audio element and an explicit **Enable call audio** button when autoplay is blocked.
+- Serialized outgoing media attachment, including tracks enabled before or after negotiation. Camera and microphone errors remain visible in the call status.
+- HD / sharp mode requests up to 1080p/30 fps, an 8 Mbps cap, and favors preserving resolution. Balanced and low-bandwidth modes are available. This is a preference, not a forced bitrate or resolution.
+- Stream meter reports capture dimensions, guest-received dimensions and actual movie bitrate when available. Low traffic can be normal on static scenes; low resolution and sustained low bitrate together may indicate a quality problem.
+- For camera or microphone permission errors, open the browser's site controls and allow the device, then reload if necessary. Close other applications that exclusively use the camera. Use headphones and desktop Chrome or Edge for host sharing.
+
+Server unit tests and JavaScript syntax validation passed. The updated two-client browser test includes both directions of voice and a guest camera/mic toggle cycle, but cannot run here because Chromium blocks local navigation. Actual devices and network performance remain unverified.
