@@ -1,3 +1,48 @@
+# TwoSeats v7 — Your little cinema for two
+
+A private watch-together room with synchronized direct playback, host-tab streaming,
+independent camera and microphone controls, and a new couple corner.
+
+## What's new in v7
+
+- A warm rose/charcoal UI with a responsive couple panel.
+- Fullscreen reaction toolbar: send a heart, hug or kiss and exit without leaving cinema mode. Press **H** to send a heart; **F** enters/exits cinema, **Esc** exits, and double-click/tap exits from the movie area. The receiving partner sees reactions in either view. Both people must be connected to send reactions or chat.
+- Five shared reactions, a room-wide heart counter, mood sharing, eight conversation prompts, quick affection messages, and private text chat.
+- Chat retains up to 50 messages per room in server memory, including across reconnects. Moods and the counter also survive reconnects while the room exists. Nothing is written to a database. Room data disappears on server restart or room expiry (24 hours of inactivity with no clients). No audio or video recording is implemented. Chat is not end-to-end encrypted; the server can read messages. Keep the private invite secret.
+- Reaction/chat validation, per-member rate limiting and bounded chat history. Names and messages are displayed as text, never HTML.
+- Existing WebRTC, adaptive streaming, sync controls, two-seat restriction, TURN configuration and deployment remain in place.
+
+## Start locally
+
+```bash
+python -m pip install -r requirements.txt
+python server.py
+```
+
+Open `http://localhost:8080`, create a room, and join the invitation from a second browser profile. Deploy over HTTPS (for example, using the included Render blueprint) for remote viewing, camera, microphone and screen capture. Some networks require a TURN relay; free hosting may sleep/restart. Only share media that you have permission to share.
+
+## Tests
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m playwright install chromium
+python -m unittest discover -s tests -p test_sync.py -v
+python tests/test_cinema.py
+python tests/browser_test.py
+```
+
+The full browser test additionally requires ffmpeg. Set `CHROMIUM_PATH` to use an installed Chromium executable. Test with both actual devices and browsers before relying on long-distance calls or protected-source tab capture; a browser may block capture or autoplay, and the app does not bypass DRM.
+
+---
+
+## v7 verification
+
+- JavaScript syntax and Python server tests: passed (4 tests).
+- Isolated Chromium fullscreen, interaction and responsive checks: desktop and mobile.
+- Full two-browser smoke test: attempted, but the execution environment blocked localhost browser navigation (`ERR_BLOCKED_BY_ADMINISTRATOR`). Real media, physical-device calling and remote streaming still require a deployment smoke test. The isolated checks use a stubbed transport; the server suite independently validates delivery through real test WebSockets.
+
+## Earlier version notes (historical)
+
 # TwoSeats v6 — Minimal cinema & adaptive streaming
 
 - Apple-inspired dark layout, smaller header, simplified source controls, and collapsed **Audio & connection** diagnostics. Existing audio recovery controls and all playback modes remain available.

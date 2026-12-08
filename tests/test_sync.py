@@ -49,6 +49,28 @@ class SyncTest(unittest.IsolatedAsyncioTestCase):
         await a.send_json({'type':'share_stop'});await self.read(b,pred=lambda x:x['share'] is None)
         await a.send_json({'type':'share_start'});await self.read(b,pred=lambda x:x['share']=='host');await a.close();await self.read(b,pred=lambda x:x['share'] is None and x['count']==1)
         print('PASS: exclusive sharing, URL privacy, validated telemetry, stop and disconnect cleanup')
+    async def test_couple_features(self):
+        a=await self.join('a');await self.read(a,'joined');await self.read(a);await self.read(a,'couple_snapshot')
+        b=await self.join('b');await self.read(b,'joined');await self.read(b);await self.read(b,'couple_snapshot');await self.read(a,pred=lambda x:x['count']==2)
+        await a.send_json({'type':'heart'})
+        for ws in (a,b):
+            event=await self.read(ws,'heart');self.assertEqual(event['hearts'],1);self.assertEqual(event['from'],'a')
+        await a.send_json({'type':'heart'});await asyncio.sleep(.02);self.assertEqual(rooms[self.key].heart_count,1)
+        await b.send_json({'type':'reaction','reaction':'hug'})
+        self.assertEqual((await self.read(a,'reaction'))['reaction'],'hug')
+        await b.send_json({'type':'reaction','reaction':'invalid'})
+        await a.send_json({'type':'chat','text':'  <b>I miss you</b>  '})
+        item=(await self.read(b,'chat'))['message'];self.assertEqual(item['text'],'<b>I miss you</b>');self.assertEqual(item['from'],'a')
+        await a.send_json({'type':'chat','text':'x'*281});await self.read(a,'couple_error')
+        await b.send_json({'type':'mood','mood':'cozy'});self.assertEqual((await self.read(a,'mood'))['moods'],{'b':'cozy'})
+        await b.close();await self.read(a,pred=lambda x:x['count']==1)
+        b2=await self.join('b');await self.read(b2,'joined');await self.read(b2);snap=await self.read(b2,'couple_snapshot')
+        self.assertEqual(snap['hearts'],1);self.assertEqual(snap['messages'],[item]);self.assertEqual(snap['moods'],{'b':'cozy'})
+        c=await self.join('c');self.assertEqual((await self.read(c,'error'))['code'],'full')
+        r=await self.client.post('/api/rooms',json={'password':os.getenv('CREATE_ROOM_PASSWORD','')});key=(await r.json())['room']
+        self.assertEqual(rooms[key].couple_snapshot(),{'type':'couple_snapshot','hearts':0,'messages':[],'moods':{}})
+        print('PASS: heart count, rate limit, reactions, chat validation, mood, reconnect, room isolation')
+
     async def test_invalid_room(self):
         ws=await self.client.ws_connect('/ws');self.sockets.append(ws);await ws.send_json({'type':'join','room':'invalid','id':'x'});self.assertEqual((await self.read(ws,'error'))['code'],'missing')
 

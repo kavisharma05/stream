@@ -1,5 +1,6 @@
 import asyncio, json, os, secrets, time, math, hmac, hashlib, base64
 from pathlib import Path
+from collections import deque
 from urllib.parse import urlsplit
 from aiohttp import web, WSMsgType
 
@@ -23,6 +24,13 @@ def number(value): return isinstance(value,(int,float)) and not isinstance(value
 class Room:
     def __init__(self, key):
         self.key=key; self.clients={}; self.ready={}; self.state=new_state(); self.touched=time.time(); self.names={}; self.members=set(); self.lock=asyncio.Lock(); self.share=None
+        self.heart_count=0; self.messages=deque(maxlen=50); self.moods={}; self.couple_limits={}
+    def couple_allowed(self, cid, kind, interval):
+        key=(cid,kind); tick=time.monotonic()
+        if tick-self.couple_limits.get(key,-1e9)<interval: return False
+        self.couple_limits[key]=tick; return True
+    def couple_snapshot(self):
+        return {'type':'couple_snapshot','hearts':self.heart_count,'messages':list(self.messages),'moods':dict(self.moods)}
     def update(self, **kw):
         self.state.update(position=position(self.state),at=now(),rev=self.state['rev']+1); self.state.update(kw)
     def reconcile(self):
@@ -78,7 +86,7 @@ async def socket(request):
                 await ws.send_json({'type':'error','code':'full','message':'This private room already belongs to two people.'}); return ws
             old=room.clients.get(cid); room.members.add(cid); room.clients[cid]=ws
             room.names[cid]=str(name)[:32]; room.ready.pop(cid,None); room.touched=time.time()
-            room.reconcile(); await room.send(ws,{'type':'joined','id':cid,'iceServers':ice_config()}); await room.publish()
+            room.reconcile(); await room.send(ws,{'type':'joined','id':cid,'iceServers':ice_config()}); await room.publish(); await room.send(ws,room.couple_snapshot())
         if old and old is not ws: await old.close(code=4000,message=b'Replaced')
         async for msg in ws:
             if msg.type!=WSMsgType.TEXT: continue
@@ -106,7 +114,26 @@ async def socket(request):
                 if t=='share_stop':
                     if room.share==cid: room.share=None; await room.publish()
                     continue
-                if t=='heart': await room.broadcast({'type':'heart','from':cid}); continue
+                if t in ('heart','reaction'):
+                    reaction='heart' if t=='heart' else d.get('reaction')
+                    if reaction not in ('heart','hug','kiss','laugh','sparkle') or not room.couple_allowed(cid,'reaction',.18): continue
+                    if reaction=='heart': room.heart_count+=1
+                    await room.broadcast({'type':'heart' if reaction=='heart' else 'reaction','reaction':reaction,'from':cid,'hearts':room.heart_count}); continue
+                if t=='chat':
+                    raw=d.get('text')
+                    if not isinstance(raw,str) or not raw.strip() or len(raw.strip())>280:
+                        await room.send(ws,{'type':'couple_error','message':'Write a message of 1–280 characters.'}); continue
+                    if not room.couple_allowed(cid,'chat',.45):
+                        await room.send(ws,{'type':'couple_error','message':'Please wait a moment before sending again.'}); continue
+                    item={'id':secrets.token_hex(8),'from':cid,'name':room.names.get(cid,'Guest'),'text':raw.strip(),'at':now()}
+                    room.messages.append(item)
+                    await room.broadcast({'type':'chat','message':item}); continue
+                if t=='mood':
+                    mood=d.get('mood')
+                    if mood not in ('','cozy','happy','missing','sleepy','excited') or not room.couple_allowed(cid,'mood',.25): continue
+                    if mood: room.moods[cid]=mood
+                    else: room.moods.pop(cid,None)
+                    await room.broadcast({'type':'mood','moods':dict(room.moods)}); continue
                 if t=='load':
                     if room.share and room.share!=cid:
                         await room.send(ws,{'type':'notice','message':'Your partner is sharing. Ask them to stop first.'}); continue
