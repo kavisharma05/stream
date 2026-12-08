@@ -19,7 +19,7 @@ function toast(msg){$('toast').textContent=msg;$('toast').hidden=false;clearTime
 function send(data){if(ws?.readyState===WebSocket.OPEN&&joined){ws.send(JSON.stringify(data));return true}return false}
 function action(type,extra={}){if(!send({type,media:state?.media,...extra}))toast('Reconnecting. Try again in a moment.')}
 function connection(text,online=false){$('connection').lastElementChild.textContent=text;$('connection').classList.toggle('online',online)}
-function showLobby(){ $('room').hidden=true;$('lobby').hidden=false;$('invite').disabled=true;connection('Not connected');}
+function showLobby(){ if(cinema.classList.contains('immersive'))exitCinema();$('room').hidden=true;$('lobby').hidden=false;$('invite').disabled=true;connection('Not connected');}
 function showRoom(){ $('lobby').hidden=true;$('room').hidden=false;$('invite').disabled=false;$('localName').textContent=name; }
 $('joinForm').addEventListener('submit',async e=>{e.preventDefault();name=$('name').value.trim();if(!name)return;sessionStorage.setItem('ts-name',name);$('joinButton').disabled=true;try{room=$('roomCode').value.trim();if(room.includes('#'))room=room.split('#').pop();if(!room){const r=await fetch('/api/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('password').value})});if(!r.ok)throw Error(await r.text());room=(await r.json()).room;}location.hash=room;$('roomCode').value=room;leaving=false;showRoom();connect()}catch(e){toast(e.message||'Could not create a room.')}finally{$('joinButton').disabled=false}});
 function connect(){if(leaving)return;clearTimeout(retryTimer);connection(retry?'Reconnecting…':'Connecting…');const socket=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws`);ws=socket;socket.onopen=()=>socket.send(JSON.stringify({type:'join',room,id:clientId,name}));socket.onmessage=e=>{if(socket!==ws)return;let m;try{m=JSON.parse(e.data)}catch{return}switch(m.type){case'joined':joined=true;retry=0;iceServers=m.iceServers;offset=0;samples=[];lastPong=0;localNet={};peerNet={};peerNetAt=0;lastReady=null;destroyPeer();peerId=null;connection('Connected',true);send({type:'ping',sent:Date.now()});break;case'pong':{const end=Date.now(),rtt=end-m.sent;if(rtt>=0&&rtt<3000){samples.push({rtt,offset:m.server-(m.sent+end)/2});if(samples.length>10)samples.shift();offset=[...samples].sort((a,b)=>a.rtt-b.rtt)[0].offset;lastPong=end;localNet.rtt=rtt;}break}case'state':receiveState(m);break;case'network':if(m.from!==clientId&&m.from===peerId){peerNet=m.metrics;peerNetAt=Date.now();renderNetwork()}break;case'signal':handleSignal(m);break;case'heart':heart();break;case'notice':if(shareStream&&shareOwner!==clientId){stopSharing(false);renderSharing()}toast(m.message);break;case'error':toast(m.message);leaving=true;socket.close();showLobby();if(m.code==='missing'){room='';$('roomCode').value='';history.replaceState(null,'',location.pathname);$('joinButton').firstChild.textContent='Create private cinema ';fetch('/api/config').then(r=>r.json()).then(c=>{creationProtected=c.creationProtected;$('passwordWrap').hidden=!c.creationProtected}).catch(()=>{});}break}};socket.onclose=()=>{if(socket!==ws)return;joined=false;lastReady=null;pauseLocal();destroyPeer();peerId=null;count=0;stopSharing(false);shareOwner=null;renderSharing();renderState();if(!leaving){connection('Reconnecting…');retryTimer=setTimeout(connect,Math.min(10000,500*2**Math.min(retry++,5)))}};socket.onerror=()=>socket.close()}
@@ -94,9 +94,39 @@ $('copyCode').onclick=async()=>{try{await navigator.clipboard.writeText(room);to
 $('invite').onclick=async()=>{const url=location.origin+location.pathname+'#'+room;try{await navigator.clipboard.writeText(url);toast('Private invite copied. Send it to your person.')}catch{window.prompt('Copy your private invitation:',url)}};
 $('layout').onclick=()=>{layout=(layout+1)%3;cinema.classList.toggle('side',layout===1);cinema.classList.toggle('no-cams',layout===2);resetDrag();toast(['Cinema mode','Side-by-side mode','Voice-only view'][layout])};
 function resetDrag(){const c=$('cameras');c.style.left='';c.style.top='';c.style.right=''}
-let drag=null;const cams=$('cameras');cams.addEventListener('pointerdown',e=>{if(layout!==0)return;const r=cams.getBoundingClientRect(),b=cinema.getBoundingClientRect();drag={x:e.clientX,y:e.clientY,left:r.left-b.left,top:r.top-b.top};cams.setPointerCapture(e.pointerId)});cams.addEventListener('pointermove',e=>{if(!drag)return;const b=cinema.getBoundingClientRect();cams.style.right='auto';cams.style.left=Math.max(4,Math.min(b.width-cams.offsetWidth-4,drag.left+e.clientX-drag.x))+'px';cams.style.top=Math.max(4,Math.min($('stage').offsetHeight-cams.offsetHeight-4,drag.top+e.clientY-drag.y))+'px'});for(const e of ['pointerup','pointercancel','lostpointercapture'])cams.addEventListener(e,()=>drag=null);window.addEventListener('resize',resetDrag);
-$('fullscreen').onclick=async()=>{if(document.fullscreenElement){await document.exitFullscreen();return}if(cinema.classList.contains('pseudo-fullscreen')){cinema.classList.remove('pseudo-fullscreen');return}try{if(cinema.requestFullscreen)await cinema.requestFullscreen();else cinema.classList.add('pseudo-fullscreen')}catch{cinema.classList.add('pseudo-fullscreen')}resetDrag()};document.addEventListener('fullscreenchange',resetDrag);
-document.addEventListener('keydown',e=>{if(e.key==='Escape')cinema.classList.remove('pseudo-fullscreen');if($('room').hidden||['INPUT','BUTTON','TEXTAREA'].includes(document.activeElement?.tagName))return;if(e.code==='Space'){e.preventDefault();$('play').click()}if(e.key.toLowerCase()==='f')$('fullscreen').click()});
+let drag=null;const cams=$('cameras');cams.addEventListener('pointerdown',e=>{if(layout!==0&&!cinema.classList.contains('immersive'))return;const r=cams.getBoundingClientRect(),b=cinema.getBoundingClientRect();drag={x:e.clientX,y:e.clientY,left:r.left-b.left,top:r.top-b.top};cams.setPointerCapture(e.pointerId)});cams.addEventListener('pointermove',e=>{if(!drag)return;const b=cinema.getBoundingClientRect();cams.style.right='auto';cams.style.left=Math.max(4,Math.min(b.width-cams.offsetWidth-4,drag.left+e.clientX-drag.x))+'px';cams.style.top=Math.max(4,Math.min($('stage').offsetHeight-cams.offsetHeight-4,drag.top+e.clientY-drag.y))+'px'});for(const e of ['pointerup','pointercancel','lostpointercapture'])cams.addEventListener(e,()=>drag=null);window.addEventListener('resize',resetDrag);
+// Fullscreen the entire cinema, never the native video element: camera overlays stay in the same layer.
+const cinemaSurface=$('cinemaSurface');let cinemaTransition=false, nativeCinema=false;
+function cinemaActive(){return cinema.classList.contains('immersive')}
+function setCinema(active){
+ cinema.classList.toggle('immersive',active);document.body.classList.toggle('cinema-active',active);
+ cinemaSurface.hidden=!active;$('fullscreen').setAttribute('aria-pressed',String(active));resetDrag();
+ if(active){cinemaSurface.focus({preventScroll:true})}else{cinema.classList.remove('pseudo-fullscreen');if(!$('room').hidden)$('fullscreen').focus({preventScroll:true})}
+}
+async function enterCinema(){
+ if(cinemaTransition||cinemaActive()||$('room').hidden)return;cinemaTransition=true;nativeCinema=false;
+ setCinema(true);cinema.classList.add('pseudo-fullscreen');
+ try{if(cinema.requestFullscreen){await cinema.requestFullscreen();nativeCinema=document.fullscreenElement===cinema;}else if(cinema.webkitRequestFullscreen){await cinema.webkitRequestFullscreen();nativeCinema=document.webkitFullscreenElement===cinema;}}catch{/* CSS viewport fallback remains active. */}
+ finally{cinemaTransition=false;if(nativeCinema)cinema.classList.remove('pseudo-fullscreen');resetDrag()}
+}
+async function exitCinema(){
+ if(cinemaTransition||!cinemaActive())return;cinemaTransition=true;
+ try{if(document.fullscreenElement===cinema)await document.exitFullscreen();else if(document.webkitFullscreenElement===cinema)await document.webkitExitFullscreen();}catch{/* Browser may have already exited. */}
+ finally{nativeCinema=false;cinemaTransition=false;setCinema(false)}
+}
+function onCinemaFullscreenChange(){const current=document.fullscreenElement||document.webkitFullscreenElement;if(current===cinema){nativeCinema=true;cinema.classList.remove('pseudo-fullscreen');resetDrag()}else if(nativeCinema&&!cinemaTransition){nativeCinema=false;setCinema(false)}}
+$('fullscreen').onclick=()=>cinemaActive()?exitCinema():enterCinema();
+for(const event of ['fullscreenchange','webkitfullscreenchange'])document.addEventListener(event,onCinemaFullscreenChange);
+cinemaSurface.addEventListener('dblclick',e=>{e.preventDefault();exitCinema()});
+let lastTouch=0,touchX=0,touchY=0;
+cinemaSurface.addEventListener('pointerup',e=>{if(e.pointerType!=='touch')return;const now=performance.now();if(lastTouch&&now-lastTouch<350&&Math.hypot(e.clientX-touchX,e.clientY-touchY)<40){lastTouch=0;exitCinema()}else{lastTouch=now;touchX=e.clientX;touchY=e.clientY}});
+document.addEventListener('keydown',e=>{
+ if($('room').hidden||e.repeat||e.ctrlKey||e.altKey||e.metaKey)return;
+ if(cinemaActive()&&(e.key==='Escape'||e.key.toLowerCase()==='f'||(e.key==='Enter'&&document.activeElement===cinemaSurface))){e.preventDefault();exitCinema();return}
+ if(['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))return;
+ if(e.key.toLowerCase()==='f'){e.preventDefault();enterCinema();return}
+ if(e.code==='Space'&&document.activeElement?.tagName!=='BUTTON'){e.preventDefault();$('play').click()}
+});
 $('leave').onclick=()=>{stopSharing(true);shareOwner=null;renderSharing();leaving=true;joined=false;clearTimeout(retryTimer);ws?.close();destroyPeer();for(const k of ['audio','video']){tracks[k]?.stop();tracks[k]=null;localFlags[k]=false}pauseLocal();state=null;currentMedia=-1;loadMedia({url:'',kind:''});updateCameras();showLobby();};
 window.addEventListener('pagehide',()=>{stopSharing(true);for(const t of Object.values(tracks))t?.stop();ws?.close()});
 

@@ -1,0 +1,42 @@
+"""Isolated layout and fullscreen test; no server or media permissions needed."""
+import os, re
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+ROOT=Path(__file__).resolve().parents[1]
+html=(ROOT/'static/index.html').read_text()
+html=re.sub(r'<link rel="stylesheet"[^>]*>|<script src="/assets/app.js[^>]*></script>', '', html)
+with sync_playwright() as p:
+    browser=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH') or None,args=['--no-sandbox'])
+    for width,height in [(1440,900),(390,844)]:
+        page=browser.new_page(viewport={'width':width,'height':height},has_touch=width<500)
+        page.set_content(html)
+        page.add_style_tag(path=str(ROOT/'static/style.css'))
+        # about:blank sandbox storage is unavailable; stub only storage and config for this UI test.
+        page.evaluate('''()=>{const data=new Map();Object.defineProperty(window,'sessionStorage',{value:{getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v)}});if(!crypto.randomUUID)crypto.randomUUID=()=> 'test-id';window.fetch=async()=>({json:async()=>({creationProtected:false})});}''')
+        errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+        page.add_script_tag(path=str(ROOT/'static/app.js'))
+        page.evaluate("showRoom();$('empty').hidden=true; $('sharedMovie').hidden=false; $('video').hidden=true;")
+        # Force voice-only first to verify cinema mode always retains both cameras.
+        page.locator('#layout').click();page.locator('#layout').click();assert not page.locator('#cameras').is_visible()
+        def assert_cinema():
+            page.wait_for_function("document.querySelector('#cinema').classList.contains('immersive') && (document.fullscreenElement?.id==='cinema'||document.querySelector('#cinema').classList.contains('pseudo-fullscreen'))")
+            for selector in ['#controls','#network','.top','#sourceForm','.camlabel','.camstatus','#toast']:
+                assert not page.locator(selector).first.is_visible(),selector
+            for selector in ['#remoteCam','#localCam','#sharedMovie']:
+                assert page.locator(selector).is_visible(),selector
+            dimensions=page.locator('#stage').evaluate('(e)=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height,innerWidth,innerHeight]}')
+            assert all(abs(v)<2 for v in [dimensions[0],dimensions[1],dimensions[2]-dimensions[4],dimensions[3]-dimensions[5]]),dimensions
+        page.locator('#fullscreen').click();assert_cinema();page.wait_for_function('!cinemaTransition');print('Fullscreen',width,height,page.evaluate('document.fullscreenElement?.id || "viewport fallback"'))
+        page.keyboard.press('f');page.wait_for_function('!cinemaActive()');assert page.locator('#network').is_visible();assert not page.locator('#cameras').is_visible()
+        # Force unsupported/denied native fullscreen to test fallback and alternate exit.
+        page.evaluate("cinema.requestFullscreen=async()=>{throw Error('denied')}; cinema.webkitRequestFullscreen=undefined")
+        page.locator('#fullscreen').click();assert_cinema();page.wait_for_function('!cinemaTransition')
+        page.locator('#cinemaSurface').dblclick(position={'x':30,'y':30});page.wait_for_function('!cinemaActive()');assert page.locator('#controls').is_visible()
+        page.locator('#fullscreen').click();assert_cinema();page.wait_for_function('!cinemaTransition');page.keyboard.press('Escape');page.wait_for_function('!cinemaActive()')
+        if width<500:
+            page.locator('#fullscreen').click();assert_cinema();page.wait_for_function('!cinemaTransition');page.touchscreen.tap(35,35);page.touchscreen.tap(35,35);page.wait_for_function('!cinemaActive()')
+            print('PASS: touch double-tap exit')
+        assert not errors,errors
+        print('PASS: hidden chrome, full viewport, forced camera overlays, layout restore, F/double-click/Escape exits',width,height)
+        page.close()
+    browser.close()

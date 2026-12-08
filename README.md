@@ -1,3 +1,11 @@
+# v5 — Immersive cinema fullscreen
+
+- Press the fullscreen button or **F** to fullscreen the cinema container, including both camera overlays. Network, audio, playback controls, labels, alerts and other interface elements are hidden.
+- Exit with **Esc**, **F**, double-click or double-tap on the movie area. If browser fullscreen is unavailable, a viewport-filling fallback is used (browser chrome may remain). Video aspect ratio is preserved; black bars may appear. The browser’s own screen-sharing/security indicators cannot be controlled by the website.
+- Both camera tiles are forced visible in cinema mode, even if the previous layout was voice-only. The previous layout returns on exit. No media tracks are stopped.
+- No Render settings changed; deploy the three static files together (asset version 5).
+- Isolated Chromium layout tests: `CHROMIUM_PATH=/usr/bin/chromium python tests/test_cinema.py` (requires Playwright). Tests both desktop and mobile viewports, native fullscreen, denied fullscreen fallback, hidden controls and layout restoration. These tests do not exercise live network or media capture.
+
 # v4 — Audio recovery update
 
 - Source-tab capture requests `suppressLocalAudioPlayback: false` where supported; full system audio is not requested, reducing feedback/privacy risk.

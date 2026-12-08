@@ -30,7 +30,7 @@ try:
   y.locator('#mic').click();x.wait_for_function("document.querySelector('#callStatus').textContent.includes('Partner mic off')")
   y.locator('#mic').click();x.wait_for_function("document.querySelector('#callStatus').textContent.includes('Partner mic receiving')",timeout=20000)
   print('GUEST camera and microphone re-enable passed')
-  x.locator('#fullscreen').click();x.wait_for_function("document.fullscreenElement?.id==='cinema'||document.querySelector('#cinema').classList.contains('pseudo-fullscreen')");assert x.locator('#cameras').is_visible();x.locator('#fullscreen').click();print('FULLSCREEN overlay passed')
+  x.locator('#fullscreen').click();x.wait_for_function("document.fullscreenElement?.id==='cinema'||document.querySelector('#cinema').classList.contains('pseudo-fullscreen')");assert x.locator('#cameras').is_visible();assert not x.locator('#controls').is_visible();assert not x.locator('#network').is_visible();x.keyboard.press('f');x.wait_for_function("!document.querySelector('#cinema').classList.contains('immersive')");print('FULLSCREEN overlay passed')
   x.locator('#heart').click();y.wait_for_selector('.floatingheart'); print('HEART passed')
   x.screenshot(path=str(ROOT/'tests/room-test.png'))
   # Disconnect/reconnect (same browser identity retained).
