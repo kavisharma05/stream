@@ -83,6 +83,29 @@ with sync_playwright() as p:
         assert page.locator('#coupleMessages img').count()==0
         assert '<img src=x onerror=alert(1)>' in page.locator('#coupleMessages').text_content()
         page.locator('#coupleInput').fill('Love you');page.locator('#coupleForm button').click();assert page.evaluate('testSent.at(-1).text')=='Love you'
+        if width==1440:
+            # Synthetic local media: checks actual browser element routing without network or capture permission.
+            page.evaluate("""async()=>{
+              const canvas=document.createElement('canvas');canvas.width=160;canvas.height=90;
+              canvas.getContext('2d').fillRect(0,0,160,90);
+              const visual=canvas.captureStream(10), ctx=new AudioContext(), dest=ctx.createMediaStreamDestination();
+              const osc=ctx.createOscillator();osc.connect(dest);osc.start();
+              window.mediaFixture={visual,ctx,osc,dest};
+              shareOwner='partner';remoteShare=visual;remoteMovieAudio=dest.stream;
+              renderSharing();
+            }""")
+            assert page.evaluate("sharedMovie.srcObject.getVideoTracks().length===1 && sharedMovie.srcObject.getAudioTracks().length===1")
+            assert page.evaluate("movieAudio.srcObject===null")
+            page.evaluate("shareOwner=clientId;shareStream=new MediaStream([...mediaFixture.visual.getTracks(),...mediaFixture.dest.stream.getTracks()]);renderSharing()")
+            assert page.evaluate("sharedMovie.muted && sharedMovie.srcObject.getAudioTracks().length===0 && movieAudio.srcObject===null")
+            page.evaluate("$('hostMonitor').checked=true;$('hostMonitor').dispatchEvent(new Event('change'))")
+            assert page.evaluate("movieAudio.srcObject.getAudioTracks().length===1 && sharedMovie.muted")
+            page.evaluate("stopSharing(false);renderSharing();mediaFixture.osc.stop();mediaFixture.ctx.close()")
+            assert page.evaluate("sharedMovie.srcObject===null && movieAudio.srcObject===null")
+            page.evaluate("blocked=true;refreshRecovery();setCinema(true)")
+            assert page.locator('#cinemaAudio').is_visible()
+            page.evaluate("blocked=false;refreshRecovery();setCinema(false)")
+            print('PASS: guest A/V pairing, host monitor isolation, media cleanup, fullscreen recovery action')
         assert not errors,errors
         print('PASS: hidden chrome, full viewport, forced camera overlays, layout restore, F/double-click/Escape exits',width,height)
         page.close()

@@ -12,12 +12,27 @@ class SyncTest(unittest.IsolatedAsyncioTestCase):
         for ws in self.sockets: await ws.close()
         await self.client.close();rooms.clear()
     async def join(self,id):
-        ws=await self.client.ws_connect('/ws');self.sockets.append(ws);await ws.send_json({'type':'join','room':self.key,'id':id,'name':id});return ws
+        ws=await self.client.ws_connect('/ws');self.sockets.append(ws);await ws.send_json({'type':'join','room':self.key,'id':id,'name':id,'token':('private-token-for-test-'+id)*2});return ws
     async def read(self,ws,kind='state',pred=lambda x:True):
         async with asyncio.timeout(3):
             while True:
                 x=await ws.receive_json()
                 if x['type']==kind and pred(x):return x
+    async def test_seat_auth_origin_and_idempotency(self):
+        a=await self.join('a'); await self.read(a,'joined'); await self.read(a)
+        attacker=await self.client.ws_connect('/ws'); self.sockets.append(attacker)
+        await attacker.send_json({'type':'join','room':self.key,'id':'a','name':'spoof','token':'wrong-secret-but-long-enough-for-test'})
+        self.assertEqual((await self.read(attacker,'error'))['code'],'identity')
+        with self.assertRaises(Exception) as cm:
+            await self.client.ws_connect('/ws',headers={'Origin':'https://foreign.example'})
+        self.assertEqual(cm.exception.status,403)
+        await a.send_json({'type':'share_start'}); first=await self.read(a,pred=lambda m:m['share']=='a')
+        await a.send_json({'type':'share_start'}); second=await self.read(a,pred=lambda m:m['share']=='a')
+        self.assertEqual(first['state'],second['state'])
+        await a.send_json({'type':[]}); await a.send_json({'type':'network','metrics':{'rtt':10**400}})
+        await a.send_json({'type':'ping','sent':1}); self.assertEqual((await self.read(a,'pong'))['sent'],1)
+        print('PASS: seat takeover rejected, cross-origin denied, duplicate share start harmless, malformed messages survive')
+
     async def test_shared_clock_and_reconnect(self):
         a=await self.join('a');await self.read(a,'joined');await self.read(a)
         b=await self.join('b');await self.read(b,'joined');await self.read(a,pred=lambda x:x['count']==2);await self.read(b)
@@ -72,6 +87,6 @@ class SyncTest(unittest.IsolatedAsyncioTestCase):
         print('PASS: heart count, rate limit, reactions, chat validation, mood, reconnect, room isolation')
 
     async def test_invalid_room(self):
-        ws=await self.client.ws_connect('/ws');self.sockets.append(ws);await ws.send_json({'type':'join','room':'invalid','id':'x'});self.assertEqual((await self.read(ws,'error'))['code'],'missing')
+        ws=await self.client.ws_connect('/ws');self.sockets.append(ws);await ws.send_json({'type':'join','room':'invalid','id':'x','token':'private-token-for-invalid-room'});self.assertEqual((await self.read(ws,'error'))['code'],'missing')
 
 if __name__=='__main__':unittest.main(verbosity=2)
