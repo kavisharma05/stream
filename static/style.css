@@ -40,3 +40,9 @@ body{background:radial-gradient(ellipse at 18% -10%,#382333 0,transparent 45%),r
 .source .primary #sourceAction{font-size:inherit}.source .primary>span:last-child{font-size:16px}.cinema-actions button:disabled{opacity:.45}.couple-form input:focus-visible,.mood-row select:focus-visible{outline:2px solid var(--pink);outline-offset:2px}
 @media(max-width:720px){.source .primary{font-size:12px}.stage .empty{padding:12px 108px 12px 12px}.stage .empty h2{font-size:clamp(17px,4.5vw,23px);text-align:center}.stage .empty p{text-align:center}.cinema.immersive .empty{padding:12px max(108px,18vw) 12px 12px}}
 @media(max-width:360px){.controlrow{flex-wrap:wrap;justify-content:space-between}.controlrow .sync{order:3;width:100%;justify-content:center;padding:3px 0}.source .primary{padding:0 8px}.roommeta{gap:5px}.couple-heading h2{font-size:20px}.reaction-grid button{font-size:9px}.reaction-grid button span{font-size:20px}.couple-form .primary{padding:0 10px}}
+
+/* v7.1: drag only from the grip so tapping reactions stays reliable. */
+.cinema.immersive .cinema-actions:not([hidden]){--reaction-safe-left:12px;--reaction-safe-right:12px;--reaction-safe-top:12px;--reaction-safe-bottom:18px;max-width:calc(100% - 24px);touch-action:manipulation}
+.cinema-drag{width:30px;height:44px;display:grid;place-items:center;flex:none;border-radius:999px;background:transparent;color:#d2c5d4;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.cinema-drag svg{width:20px;height:20px;pointer-events:none}.cinema-drag:hover,.cinema-drag:focus-visible{background:#ffffff20;color:#fff}.cinema-actions.dragging,.cinema-actions.dragging .cinema-drag{cursor:grabbing}.cinema-actions.dragging{border-color:#f7a8bd85;box-shadow:0 10px 36px #000a}
+@media(max-width:300px){.cinema.immersive .cinema-actions:not([hidden]){gap:2px;padding:4px}.cinema-action{width:36px;height:40px}.cinema-drag{width:24px;height:40px}}

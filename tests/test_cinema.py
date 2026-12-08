@@ -12,7 +12,7 @@ with sync_playwright() as p:
         page.set_content(html)
         page.add_style_tag(path=str(ROOT/'static/style.css'))
         # about:blank sandbox storage is unavailable; stub only storage and config for this UI test.
-        page.evaluate('''()=>{const data=new Map();Object.defineProperty(window,'sessionStorage',{value:{getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v)}});if(!crypto.randomUUID)crypto.randomUUID=()=> 'test-id';window.fetch=async()=>({json:async()=>({creationProtected:false})});}''')
+        page.evaluate('''()=>{const data=new Map();Object.defineProperty(window,'sessionStorage',{value:{getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v)}});Object.defineProperty(window,'localStorage',{value:{getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v)}});if(!crypto.randomUUID)crypto.randomUUID=()=> 'test-id';window.fetch=async()=>({json:async()=>({creationProtected:false})});}''')
         errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
         page.add_script_tag(path=str(ROOT/'static/app.js'))
         page.evaluate("showRoom();$('empty').hidden=true; $('sharedMovie').hidden=false; $('video').hidden=true;")
@@ -44,15 +44,36 @@ with sync_playwright() as p:
         page.locator('#fullscreen').click();assert_cinema();page.wait_for_function('!cinemaTransition');print('Fullscreen',width,height,page.evaluate('document.fullscreenElement?.id || "viewport fallback"'))
         # Stub only the socket transport; validate fullscreen hit targets, received reactions, keyboard and chat.
         page.evaluate("window.testSent=[];send=m=>{testSent.push(m);return true};TwoSeatsCouple.presence(2,true,{id:'partner',name:'Partner'})")
+        # Move to the upper-left using real mouse/touch input; no reaction must be sent.
+        grip=page.locator('#cinemaDrag');bar=page.locator('#cinemaActions')
+        initial=bar.bounding_box();g=grip.bounding_box();gx=g['x']+g['width']/2;gy=g['y']+g['height']/2
+        if width<500:
+            cdp=page.context.new_cdp_session(page)
+            for event,x,y in [('touchStart',gx,gy),('touchMove',15,100),('touchEnd',0,0)]:
+                cdp.send('Input.dispatchTouchEvent',{'type':event,'touchPoints':[] if event=='touchEnd' else [{'x':x,'y':y}]})
+            cdp.detach()
+        else:
+            page.mouse.move(gx,gy);page.mouse.down();page.mouse.move(15,100,steps=8);page.mouse.up()
+        moved=bar.bounding_box();assert moved['y']<initial['y']-100,(initial,moved)
+        assert moved['x']>=11 and moved['x']+moved['width']<=width-11,(width,moved)
+        assert page.evaluate('testSent.length')==0
+        grip.focus();page.keyboard.press('Shift+ArrowUp');assert bar.bounding_box()['y']<moved['y']
+        grip.focus();page.keyboard.press('Home');assert abs(bar.bounding_box()['y']-initial['y'])<2
         page.locator('#fullscreenHeart').click();assert page.evaluate('testSent.at(-1).type')=='heart'
         page.evaluate("TwoSeatsCouple.receive({type:'heart',from:'partner',hearts:1})")
         assert page.locator('#hearts .floatingheart').is_visible();assert page.locator('#coupleHeartCount').text_content()=='1'
         page.wait_for_timeout(230);page.keyboard.press('h');assert page.evaluate('testSent.length')==2
         page.wait_for_timeout(230);page.locator('#cinemaActions [data-couple-reaction=hug]').click();assert page.evaluate('testSent.at(-1).reaction')=='hug'
+        grip.focus();page.keyboard.press('Shift+ArrowUp');saved=bar.bounding_box();
+        assert page.evaluate("JSON.parse(localStorage.getItem('ts-reaction-position-v1')).y")<1
         page.locator('#cinemaExit').click();page.wait_for_function('!cinemaActive()');assert page.locator('#settings').is_visible();assert not page.locator('#network').is_visible();assert not page.locator('#cameras').is_visible()
         # Force unsupported/denied native fullscreen to test fallback and alternate exit.
         page.evaluate("cinema.requestFullscreen=async()=>{throw Error('denied')}; cinema.webkitRequestFullscreen=undefined")
         page.locator('#fullscreen').click();assert_cinema();page.wait_for_function('!cinemaTransition')
+        assert abs(bar.bounding_box()['y']-saved['y'])<2
+        page.set_viewport_size({'width':width,'height':height-100});page.wait_for_timeout(100)
+        resized=bar.bounding_box();assert resized['y']>=11 and resized['y']+resized['height']<=height-100-11,resized
+        page.set_viewport_size({'width':width,'height':height});page.wait_for_timeout(100)
         page.locator('#cinemaSurface').dblclick(position={'x':30,'y':30});page.wait_for_function('!cinemaActive()');assert page.locator('#controls').is_visible()
         page.locator('#fullscreen').click();assert_cinema();page.wait_for_function('!cinemaTransition');page.keyboard.press('Escape');page.wait_for_function('!cinemaActive()')
         if width<500:

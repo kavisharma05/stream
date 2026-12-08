@@ -101,7 +101,7 @@ function cinemaActive(){return cinema.classList.contains('immersive')}
 function setCinema(active){
  cinema.classList.toggle('immersive',active);document.body.classList.toggle('cinema-active',active);
  cinemaSurface.hidden=!active;$('cinemaActions').hidden=!active;if(!active)$('cinemaFeedback').hidden=true;$('fullscreen').setAttribute('aria-pressed',String(active));resetDrag();
- if(active){cinemaSurface.focus({preventScroll:true})}else{cinema.classList.remove('pseudo-fullscreen');if(!$('room').hidden)$('fullscreen').focus({preventScroll:true})}
+ if(active){cinemaSurface.focus({preventScroll:true});requestAnimationFrame(positionCinemaActions)}else{cinema.classList.remove('pseudo-fullscreen');if(!$('room').hidden)$('fullscreen').focus({preventScroll:true})}
 }
 async function enterCinema(){
  if(cinemaTransition||cinemaActive()||$('room').hidden)return;cinemaTransition=true;nativeCinema=false;
@@ -239,3 +239,59 @@ const TwoSeatsCouple = (() => {
   return {open,close,presence,react,receive};
 })();
 
+
+/* v7.1: independent, locally remembered fullscreen reaction bar. */
+const reactionBar = $('cinemaActions'), reactionGrip = $('cinemaDrag'), reactionStage = $('stage');
+const reactionStorageKey = 'ts-reaction-position-v1';
+let reactionPosition = {x:.5,y:1}, reactionDrag = null;
+try {
+  const saved = JSON.parse(localStorage.getItem(reactionStorageKey));
+  if(saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) reactionPosition = {x:Math.max(0,Math.min(1,saved.x)),y:Math.max(0,Math.min(1,saved.y))};
+} catch {} // Private browsing and restricted storage are safe to use.
+function reactionBounds(){
+  if(reactionBar.hidden || !reactionBar.offsetWidth) return null;
+  const style=getComputedStyle(reactionBar), inset=side=>parseFloat(style.getPropertyValue('--reaction-safe-'+side))||12;
+  const left=inset('left'), top=inset('top');
+  return {left,top,width:Math.max(0,reactionStage.clientWidth-reactionBar.offsetWidth-left-inset('right')),height:Math.max(0,reactionStage.clientHeight-reactionBar.offsetHeight-top-inset('bottom'))};
+}
+function positionCinemaActions(){
+  const b=reactionBounds();if(!b)return;
+  reactionBar.style.left=`${b.left+b.width*reactionPosition.x}px`;
+  reactionBar.style.top=`${b.top+b.height*reactionPosition.y}px`;
+  reactionBar.style.bottom='auto';reactionBar.style.transform='none';
+}
+function moveReactionBar(left,top){
+  const b=reactionBounds();if(!b)return;
+  const clamp=v=>Math.max(0,Math.min(1,v));
+  reactionPosition={x:b.width?clamp((left-b.left)/b.width):reactionPosition.x,y:b.height?clamp((top-b.top)/b.height):reactionPosition.y};
+  positionCinemaActions();
+}
+function saveReactionPosition(){try{localStorage.setItem(reactionStorageKey,JSON.stringify(reactionPosition))}catch{}}
+reactionGrip.addEventListener('pointerdown',e=>{
+  if(!e.isPrimary || e.button!==0 || reactionDrag)return;
+  const rect=reactionBar.getBoundingClientRect(), stage=reactionStage.getBoundingClientRect();
+  reactionDrag={id:e.pointerId,x:e.clientX,y:e.clientY,left:rect.left-stage.left,top:rect.top-stage.top};
+  reactionGrip.setPointerCapture(e.pointerId);reactionBar.classList.add('dragging');
+});
+reactionGrip.addEventListener('pointermove',e=>{
+  if(reactionDrag?.id!==e.pointerId)return;
+  moveReactionBar(reactionDrag.left+e.clientX-reactionDrag.x,reactionDrag.top+e.clientY-reactionDrag.y);
+});
+function endReactionDrag(e){
+  if(reactionDrag?.id!==e.pointerId)return;
+  reactionDrag=null;reactionBar.classList.remove('dragging');saveReactionPosition();
+  if(reactionGrip.hasPointerCapture(e.pointerId))reactionGrip.releasePointerCapture(e.pointerId);
+}
+for(const event of ['pointerup','pointercancel','lostpointercapture'])reactionGrip.addEventListener(event,endReactionDrag);
+reactionGrip.addEventListener('dblclick',e=>{e.preventDefault();reactionPosition={x:.5,y:1};positionCinemaActions();saveReactionPosition()});
+reactionGrip.addEventListener('keydown',e=>{
+  const step=e.shiftKey?40:12, delta={ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,-step],ArrowDown:[0,step]}[e.key];
+  if(!delta&&e.key!=='Home')return;
+  e.preventDefault();e.stopPropagation();
+  if(e.key==='Home'){reactionPosition={x:.5,y:1};positionCinemaActions()}
+  else moveReactionBar(reactionBar.offsetLeft+delta[0],reactionBar.offsetTop+delta[1]);
+  saveReactionPosition();
+});
+window.addEventListener('resize',positionCinemaActions);
+for(const event of ['fullscreenchange','webkitfullscreenchange'])document.addEventListener(event,()=>requestAnimationFrame(positionCinemaActions));
+if(typeof ResizeObserver!=='undefined')new ResizeObserver(positionCinemaActions).observe(reactionStage);

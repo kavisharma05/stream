@@ -1,7 +1,11 @@
-# TwoSeats v7 — Your little cinema for two
+# TwoSeats v7.1 — Your little cinema for two
 
 A private watch-together room with synchronized direct playback, host-tab streaming,
 independent camera and microphone controls, and a new couple corner.
+
+## What's new in v7.1
+
+- Drag the six-dot grip on the fullscreen reaction bar with a mouse or finger. The bar stays within the cinema and remembers its relative position locally, including after resizing or re-entering fullscreen. Positions are independent for each viewer. Focus the grip and use arrow keys (Shift for larger moves), or press Home / double-click the grip to reset.
 
 ## What's new in v7
 
