@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: twoseats
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python server.py
+    healthCheckPath: /health
+    envVars:
+      - key: CREATE_ROOM_PASSWORD
+        sync: false
