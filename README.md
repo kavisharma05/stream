@@ -1,4 +1,4 @@
-# TwoSeats v10 — Resilience & low-latency engineering
+# TwoSeats v11 — Studio Edition
 
 A lightweight two-person watch room: synchronize direct videos, share an authorized browser tab, talk with your partner, and send reactions in fullscreen. The Python/aiohttp server handles signaling and room state; browsers handle media using WebRTC and native media players.
 
@@ -19,6 +19,15 @@ Visit `http://localhost:8080`. Create a room and open its invitation in a separa
 4. Switch on cameras/mics separately. Use headphones. Guest movie audio and video use one media element; call voice is separate. Host preview is muted, and the optional local movie monitor is only for a silent source tab. Disable it if audio doubles.
 5. Fullscreen preserves both cameras, reactions, network dots, and recovery controls. Drag the reaction bar by its grip; use arrow keys (Shift for larger moves) or Home/double-click to reset. Its placement is local and persists. **H** sends a heart, **F** toggles fullscreen, **Esc** exits, **Space** toggles synced playback. Double-click/tap the movie area also exits.
 6. The couple corner contains five reactions, chat, a shared heart count, mood sharing and conversation prompts.
+
+## Changes in v11 — Studio Edition
+
+- Unified dark, system-font design: restrained glass-like solid overlays, cool blue actions, warm pink reactions, and consistent sizing, contrast, borders and spacing. No remote font or UI-library dependency.
+- Widescreen composition: movie and setup on the left, independently scrollable companion panel on the right at 1280 CSS pixels with default text settings. The shell scales through 2560 CSS pixels and is centered on larger displays; video preserves its original proportions. On narrower displays, the companion follows the player. Side cameras stack beneath the movie on narrow screens; call-only tiles remain equal.
+- Use **Source** to hide/show setup controls and **Hide chat** to expand the movie region. The companion preference is saved locally. The camera layout selector directly selects any of the four layouts; the existing cycle button and shortcuts still work. Movie volume remains accessible on narrow screens.
+- New responsive lobby, native validation with interaction-aware invalid state, OS text-scale opt-in, visible keyboard focus, safe-area handling and reduced-motion preferences. The fullscreen reaction grip remains movable; on touch devices the camera controls have 44px targets.
+- Media nodes are not replaced/reparented by layout changes. The v10 backend and signaling protocol are unchanged; the existing stream, camera, call and playback behaviors are preserved.
+- Nine viewport/reflow checks, three fullscreen regression sizes, and nine backend tests passed in the authoring environment. Browser-to-server live media integration was attempted but blocked by the local navigation policy. See [DESIGN.md](DESIGN.md) for guidance and verification scope.
 
 ## Changes in v10
 
@@ -86,6 +95,7 @@ python -m playwright install chromium
 node --check static/app.js
 python -m unittest discover -s tests -p test_sync.py -v
 python tests/test_cinema.py
+python tests/test_responsive.py
 python tests/browser_test.py
 ```
 

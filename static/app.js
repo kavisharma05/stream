@@ -54,7 +54,7 @@ function showLobby() { for (const k of ['audio', 'video']) {
     localFlags[k] = false;
 } roomEpoch++; callAudio.muted=false; partnerMuted=false; partnerHidden=false; shareRequest=null; shareResult=null; setLayout(0,false); TwoSeatsCouple.close(); if (cinema.classList.contains('immersive'))
     exitCinema(); $('room').hidden = true; $('lobby').hidden = false; $('invite').disabled = true; connection('Not connected'); }
-function showRoom() { TwoSeatsCouple.open(room); $('lobby').hidden = true; $('room').hidden = false; $('invite').disabled = false; $('localName').textContent = name; }
+function showRoom() { $('sourceTools').hidden=false;$('sourceToggle').setAttribute('aria-expanded','true');$('room').classList.remove('source-hidden');TwoSeatsCouple.open(room); $('lobby').hidden = true; $('room').hidden = false; $('invite').disabled = false; $('localName').textContent = name; }
 $('joinForm').addEventListener('submit', async (e) => { e.preventDefault(); name = $('name').value.trim(); if (!name)
     return; sessionStorage.setItem('ts-name', name); $('joinButton').disabled = true; try {
     room = $('roomCode').value.trim();
@@ -857,10 +857,22 @@ function syncLayoutAudio(){video.muted=layout===3;movieAudio.muted=layout===3;sh
 function setLayout(next,announce=true){
     if(next===3&&layout!==3)previousLayout=layout;
     layout=next;cinema.classList.toggle('side',layout===1);cinema.classList.toggle('no-cams',layout===2);cinema.classList.toggle('call-only',layout===3);
-    $('callView').setAttribute('aria-pressed',String(layout===3));$('callView').querySelector('span').textContent=layout===3?'Back to movie':'Video call';$('layout').title='Layout: '+layoutLabels[layout];$('callFullscreenExit').hidden=!(cinemaActive()&&layout===3);
+    $('callView').setAttribute('aria-pressed',String(layout===3));$('callView').querySelector('span').textContent=layout===3?'Back to movie':'Video call';$('layout').title='Layout: '+layoutLabels[layout];$('layoutSelect').value=String(layout);$('callFullscreenExit').hidden=!(cinemaActive()&&layout===3);
     resetDrag();syncLayoutAudio();renderState();if(cinemaActive())requestAnimationFrame(positionCinemaActions);if(announce)toast(layoutLabels[layout]);
 }
 $('layout').onclick=()=>setLayout((layout+1)%4);
+$('layoutSelect').onchange=()=>setLayout(Number($('layoutSelect').value));
+function setCompanion(open){
+    $('room').classList.toggle('focus-mode',!open);
+    $('couplePanel').hidden=!open;
+    $('companionToggle').setAttribute('aria-expanded',String(open));
+    $('companionToggle').querySelector('span').textContent=open?'Hide chat':'Show chat';
+    resetDrag();
+}
+$('sourceToggle').onclick=()=>{const open=$('sourceTools').hidden;$('sourceTools').hidden=!open;$('sourceToggle').setAttribute('aria-expanded',String(open));$('room').classList.toggle('source-hidden',!open);resetDrag();};
+$('companionToggle').onclick=()=>{const open=$('couplePanel').hidden;setCompanion(open);try{localStorage.setItem('ts-companion-open',String(open));}catch{}};
+try{setCompanion(localStorage.getItem('ts-companion-open')!=='false');}catch{}
+
 $('callView').onclick=()=>setLayout(layout===3?previousLayout:3);
 $('callFullscreenExit').onclick=()=>exitCinema();
 function skipDirect(delta){if(!joined||!state?.url||shareOwner)return;const d=mediaDuration();if(!Number.isFinite(d)||d<=0)return;action('seek',{position:Math.min(d,Math.max(0,target()+delta))});}
@@ -903,7 +915,7 @@ function setCinema(active) {
     $('fullscreen').setAttribute('aria-pressed', String(active));
     resetDrag();
     if (active) {
-        cinemaSurface.focus({ preventScroll: true });
+        (layout===3?$('callView'):cinemaSurface).focus({ preventScroll: true });
         requestAnimationFrame(positionCinemaActions);
     }
     else {
@@ -1488,7 +1500,7 @@ catch { } // Private browsing and restricted storage are safe to use.
 function reactionBounds() {
     if (reactionBar.hidden || !reactionBar.offsetWidth)
         return null;
-    const style = getComputedStyle(reactionBar), inset = side => parseFloat(style.getPropertyValue('--reaction-safe-' + side)) || 12;
+    const style = getComputedStyle(reactionStage), inset = side => Math.max(12,parseFloat(style.getPropertyValue('padding-' + side))||0);
     const left = inset('left'), top = inset('top');
     return { left, top, width: Math.max(0, reactionStage.clientWidth - reactionBar.offsetWidth - left - inset('right')), height: Math.max(0, reactionStage.clientHeight - reactionBar.offsetHeight - top - inset('bottom')) };
 }
@@ -1603,3 +1615,17 @@ setInterval(()=>{if(!$('room').hidden && !document.hidden)refreshRecovery();},10
 refreshRecovery();
 
 refreshTileControls();
+
+// Native constraint validation: keep programmatic invalid state aligned with user interaction.
+for (const id of ['name', 'sourceInput', 'coupleInput']) {
+    const field = $(id);
+    field.setAttribute('aria-invalid', 'false');
+    const syncInvalid = (event) => {
+        let invalid = event.type === 'invalid' && !field.validity.valid;
+        try { invalid ||= field.matches(':user-invalid'); } catch {
+            invalid ||= field.getAttribute('aria-invalid') === 'true' && !field.validity.valid;
+        }
+        field.setAttribute('aria-invalid', String(invalid));
+    };
+    for (const event of ['invalid', 'input', 'change', 'blur']) field.addEventListener(event, syncInvalid);
+}
