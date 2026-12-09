@@ -30,7 +30,16 @@ with sync_playwright() as p:
         assert page.evaluate('autoTier')==0
         assert page.evaluate('Array.from({length:5},()=>adaptTier(10000000,0)).at(-1)')==True
         assert page.evaluate('autoTier')==1
-        print('PASS: five-dot scoring and adaptive quality hysteresis')
+        assert page.evaluate('autoTier=3;betterSamples=worseSamples=0;adaptTier(10000000,0,160)')==False
+        assert page.evaluate('adaptTier(10000000,0,160)')==True
+        assert page.evaluate('autoTier')==2
+        assert page.evaluate('signalLevel({rtt:20,iceRtt:600})')==1
+        page.evaluate("renderLatency({relay:1,iceRtt:55,videoBuffer:30,audioBuffer:10})")
+        assert 'TURN relay' in page.locator('#latencyDetails').text_content()
+        assert '55 ms' in page.locator('#latencyDetails').text_content()
+        if width==1440:
+            page.evaluate("""async()=>{const saved=pc;topology=22;peerId='peer';let calls=0;pc={};handleSignal({from:'peer',topology:21,signal:{flags:{audio:true}}});await peerChain; if(remoteFlags.audio)throw Error('stale signal');pc=saved;peerId=null;topology=-1;}""")
+        print('PASS: five-dot scoring, congestion hysteresis, media-path diagnostics and stale signal rejection')
         # Force voice-only first to verify cinema mode always retains both cameras.
         page.locator('#layout').click();page.locator('#layout').click();assert not page.locator('#cameras').is_visible()
         def assert_cinema():
@@ -74,10 +83,10 @@ with sync_playwright() as p:
         page.set_viewport_size({'width':width,'height':height-100});page.wait_for_timeout(100)
         resized=bar.bounding_box();assert resized['y']>=11 and resized['y']+resized['height']<=height-100-11,resized
         page.set_viewport_size({'width':width,'height':height});page.wait_for_timeout(100)
-        page.locator('#cinemaSurface').dblclick(position={'x':30,'y':30});page.wait_for_function('!cinemaActive()');assert page.locator('#controls').is_visible()
+        page.locator('#cinemaSurface').dblclick(position={'x':width//2,'y':height//2});page.wait_for_function('!cinemaActive()');assert page.locator('#controls').is_visible()
         page.locator('#fullscreen').click();assert_cinema();page.wait_for_function('!cinemaTransition');page.keyboard.press('Escape');page.wait_for_function('!cinemaActive()')
         if width<500:
-            page.locator('#fullscreen').click();assert_cinema();page.wait_for_function('!cinemaTransition');page.touchscreen.tap(35,35);page.touchscreen.tap(35,35);page.wait_for_function('!cinemaActive()')
+            page.locator('#fullscreen').click();assert_cinema();page.wait_for_function('!cinemaTransition');page.touchscreen.tap(width//2,height//2);page.touchscreen.tap(width//2,height//2);page.wait_for_function('!cinemaActive()')
             print('PASS: touch double-tap exit')
         page.evaluate("TwoSeatsCouple.receive({type:'chat',message:{id:'one',from:'partner',name:'Partner',text:'<img src=x onerror=alert(1)>',at:Date.now()}})")
         assert page.locator('#coupleMessages img').count()==0
@@ -106,6 +115,26 @@ with sync_playwright() as p:
             assert page.locator('#cinemaAudio').is_visible()
             page.evaluate("blocked=false;refreshRecovery();setCinema(false)")
             print('PASS: guest A/V pairing, host monitor isolation, media cleanup, fullscreen recovery action')
+        # Call-only: equal tiles, movie hidden, audio locally muted; no remote device command.
+        page.evaluate("setLayout(0,false);shareOwner=null;state=null;renderSharing();window.testSent=[]")
+        page.locator('#callView').click();assert page.locator('#cinema').evaluate("e=>e.classList.contains('call-only')")
+        assert not page.locator('#stage').is_visible();assert page.evaluate('video.muted')
+        a,b=[page.locator('#'+id).bounding_box() for id in ['remoteCam','localCam']]
+        assert abs(a['width']-b['width'])<2 and abs(a['height']-b['height'])<2,(a,b)
+        page.locator('#remoteCam').hover();page.locator('#tileRemoteAudio').click();assert page.evaluate('callAudio.muted && testSent.length===0')
+        page.locator('#tileRemoteAudio').click();assert not page.evaluate('callAudio.muted')
+        page.locator('#tileRemoteVideo').click();assert page.evaluate('partnerHidden && testSent.length===0')
+        page.locator('#tileRemoteVideo').click();assert not page.evaluate('partnerHidden')
+        page.locator('#localCam').hover();page.evaluate("$('mic').onclick=()=>{window.micClicked=true};$('camera').onclick=()=>{window.camClicked=true}")
+        page.locator('#tileMic').click();page.locator('#tileCamera').click();assert page.evaluate('micClicked && camClicked')
+        page.locator('#fullscreen').click();page.wait_for_function('cinemaActive() && !cinemaTransition');assert not page.locator('#cinemaActions').is_visible();assert page.locator('#callFullscreenExit').is_visible()
+        page.locator('#callFullscreenExit').click();page.wait_for_function('!cinemaActive()');page.locator('#callView').click();assert not page.evaluate('video.muted')
+        page.evaluate("shareOwner='partner';joined=true;count=2;state={media:42,url:'',kind:''};renderState()")
+        page.locator('[data-share-command=pause]').click();assert page.evaluate("testSent.at(-1).type==='share_control_request' && testSent.at(-1).command==='pause'")
+        page.evaluate("shareOwner=clientId;shareRequest={id:'abc',command:'pause',name:'Partner',expires:Date.now()+45000};renderShareControls()")
+        page.locator('#shareApplied').click();assert page.evaluate("testSent.at(-1).type==='share_control_result' && testSent.at(-1).id==='abc'")
+        page.evaluate("shareOwner=null;joined=false;shareRequest=null;state=null;renderState()")
+        print('PASS: equal call tiles, local privacy controls, fullscreen call view, playback request/confirm')
         assert not errors,errors
         print('PASS: hidden chrome, full viewport, forced camera overlays, layout restore, F/double-click/Escape exits',width,height)
         page.close()

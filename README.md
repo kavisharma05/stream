@@ -1,4 +1,4 @@
-# TwoSeats v8 — Private cinema for two
+# TwoSeats v10 — Resilience & low-latency engineering
 
 A lightweight two-person watch room: synchronize direct videos, share an authorized browser tab, talk with your partner, and send reactions in fullscreen. The Python/aiohttp server handles signaling and room state; browsers handle media using WebRTC and native media players.
 
@@ -19,6 +19,27 @@ Visit `http://localhost:8080`. Create a room and open its invitation in a separa
 4. Switch on cameras/mics separately. Use headphones. Guest movie audio and video use one media element; call voice is separate. Host preview is muted, and the optional local movie monitor is only for a silent source tab. Disable it if audio doubles.
 5. Fullscreen preserves both cameras, reactions, network dots, and recovery controls. Drag the reaction bar by its grip; use arrow keys (Shift for larger moves) or Home/double-click to reset. Its placement is local and persists. **H** sends a heart, **F** toggles fullscreen, **Esc** exits, **Space** toggles synced playback. Double-click/tap the movie area also exits.
 6. The couple corner contains five reactions, chat, a shared heart count, mood sharing and conversation prompts.
+
+## Changes in v10
+
+- **Nonblocking signaling:** each authenticated WebSocket has a bounded FIFO outbox and a dedicated writer. Room state mutations never await network writes. Congested sockets discard expendable telemetry first; a stalled or overflowing socket is closed independently so the healthy peer remains responsive.
+- **Generation-scoped WebRTC:** room topology changes on membership/replacement and coordinated media resets. Both browsers rebuild on a generation change, even when the same identity reconnects. Offers, answers, candidates and flags from earlier generations are rejected. Sender updates are coalesced; pending ICE candidates are bounded. A failed connection can try ICE restart, then a coordinated full peer rebuild (rate limited). This requires both clients to reload v10; it is not wire-compatible with v9 signaling.
+- **Playback clock:** server and browser clocks are anchored to monotonic time. Initial state includes a clock seed, corrected by RTT samples. Duplicate readiness/play/pause updates do not create redundant revisions. Repeated correction seeks are throttled, while explicit playback changes remain immediate. UI rendering and playback synchronization run independently; idle/hidden-room DOM work is reduced.
+- **Latency-aware quality:** automatic screen-share bitrate starts at 2.8 Mb/s rather than 6.5 Mb/s, grows after sustained evidence of headroom, and drops after repeated congestion samples (available bandwidth, fresh peer loss, or >100 ms rise over the minimum measured ICE RTT on the selected path). Audio sender priority hints are requested where supported, with basic bitrate-cap fallback. Native WebRTC congestion and jitter-buffer control remain authoritative. Do not force zero jitter buffer: that can cause stutter and break A/V synchronization.
+- **Diagnostics:** connection grading prefers media RTT over signaling RTT. Audio & connection shows direct/relay status, media RTT and recent receiver jitter-buffer residence for audio/video. These are measured browser stats, not glass-to-glass latency. A missing measurement is displayed as unknown. Unsupported tab-capture browsers explain the limitation before attempting to share.
+- **Audio recovery:** blocked audible playback is not retried continuously; explicit sound controls retry under user gesture. Already-playing media is not restarted unnecessarily. Guest movie A/V remains paired; voice remains separate.
+- **Protocol hardening:** signal shape validation, non-finite JSON rejection, per-connection inbound rate budget, bounded outboxes, and existing private-seat authorization. Public deployments still need operational abuse protection, TURN infrastructure and appropriate room creation controls.
+- **Tests:** nine backend tests, including slow-client isolation, topology replacement and stale signals, monotonic time, malformed input and coordinated reset; isolated Chromium coverage at desktop and two phone widths. The full browser-to-server test remains in CI but was blocked by the authoring environment's local navigation policy. Do not infer real-world latency or device interoperability from these checks.
+
+See [ENGINEERING.md](ENGINEERING.md) for the audit, deployment guidance, remaining risks and acceptance test plan. Create a fresh room after upgrading and refresh both browsers.
+
+## Changes in v9
+
+- Hover or keyboard-focus a camera tile to reveal its two controls. Touchscreens show the controls without hover. The local tile operates your own mic/camera; the partner tile locally mutes voice or hides video, without changing their devices. Muting voice does not change movie audio.
+- **Video call** / **Back to movie** or `V` toggles a private, equal-tile video-call layout. Wide screens split left/right, portrait phones stack equal tiles. Fullscreen is supported. Movie and reactions are hidden, and in-app movie audio is muted locally without changing the partner's playback. An external source tab playing audio on the host may continue to be audible; pause/mute that source directly. Returning restores the previous layout and in-app movie audio. The video-call view does not stop or suspend an active share.
+- Synchronized URLs support actual shared play/pause/seek, plus ±10-second buttons (including fullscreen) and Left/Right keyboard shortcuts when focus is outside interactive controls. Live or unseekable media may not permit seeking.
+- **Host stream:** either person can request pause, resume, rewind 10 seconds or forward 10 seconds, including in fullscreen. The host makes the change in their source tab, then clicks **Done** or **Can't do**. The result is reported to both; it is a host confirmation, not automatic verification. Only one request is pending at a time; it expires in 45 seconds. Requests are room- and media-scoped, and only the authenticated host can resolve them. Ordinary browser screen capture cannot programmatically manipulate another site's media player. Automatic remote control of compatible third-party players would require an explicitly authorized browser extension or integration; no such extension is included.
+- Existing couple features and adaptive WebRTC video/audio routing are retained. New backend and isolated browser tests cover request permissions, stale requests, video-call geometry, camera controls and fullscreen behavior. These tests do not establish real-device streaming performance.
 
 ## Changes in v8
 
