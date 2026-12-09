@@ -126,8 +126,8 @@ catch {
     case 'network':
         if (m.from !== clientId && m.from === peerId) {
             peerNet = m.metrics;
-            peerNetAt = Date.now();
-            renderNetwork();
+            peerNetAt = clockNow();
+            renderNetwork(); updateCameras(); renderBandwidthNotice();
         }
         break;
     case 'signal':
@@ -184,13 +184,13 @@ else if (!leaving) {
     toast('This seat was opened in another tab.');
 } }; socket.onerror = () => socket.close(); }
 setInterval(() => { if (joined) {
-    if (clockNow() - lastSocketActivity > 18000) {
+    if (clockNow() - lastSocketActivity > (document.hidden?90000:30000)) {
         ws?.close();
         return;
     }
     send({ type: 'ping', sent: clockNow() });
 } }, 2500);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&joined){send({type:'ping',sent:Date.now()});applyState(true)}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&joined){send({type:'ping',sent:clockNow()});applyState(true)}});
 window.addEventListener('online', () => { if (!leaving && !joined && !$('room').hidden && (!ws || ws.readyState === WebSocket.CLOSED))
     connect(); });
 window.addEventListener('pageshow', e => { if (e.persisted && !leaving && !$('room').hidden) {
@@ -236,7 +236,7 @@ state = m.state; shareOwner = m.share || null; shareRequest=m.shareRequest||null
 else {
     if (playerReady && lastReady === null)
         reportReady(!blocked && !mediaError);
-    applyState(prev && prev.rev !== state.rev);
+    applyState(!!prev && prev.media===state.media && prev.seekSerial!==state.seekSerial);
 } if (previousOwner !== shareOwner) { moviePlayError=false; syncOutgoing(); } renderSharing(); renderState(); }
 function classify(value) { const u = new URL(value); if (u.protocol !== 'https:' && !(u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname)))
     throw Error('Use an HTTPS video URL.'); let id = ''; if (['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtube-nocookie.com', 'www.youtube-nocookie.com'].includes(u.hostname)) {
@@ -275,7 +275,15 @@ function reportReady(ok) { if (!state?.url || !joined || lastReady === ok)
     lastReady = ok; }
 function setReady(ok) { playerReady = ok; reportReady(ok && !blocked && !mediaError); renderState(); }
 function mediaFail(msg) { $('retryMedia').hidden = false; mediaError = true; setReady(false); $('buffer').hidden = true; toast(msg); renderState(); }
-let ytPromise, hlsPromise;
+let ytPromise, hlsPromise, directBad=0,directGood=0,directCap=-1;
+function updateDirectQuality(m){
+    if(!hls||!hls.levels?.length)return;
+    const voice=remoteFlags.audio||localFlags.audio;
+    const bad=voice&&((m.loss||0)>3||(m.jitter||0)>60);
+    if(bad){directGood=0;if(++directBad>=2){const current=directCap>=0?directCap:Math.max(0,hls.currentLevel);directCap=Math.max(0,current-1);directBad=0;}}
+    else{directBad=0;if(++directGood>=5){directCap=-1;directGood=0;}}
+    if(hls.autoLevelCapping!==directCap)hls.autoLevelCapping=directCap;
+}
 function script(src, check) { return new Promise((resolve, reject) => { if (check())
     return resolve(); const el = document.createElement('script'); el.src = src; el.async = true; el.onload = resolve; el.onerror = () => reject(Error('Player library could not load.')); document.head.append(el); setTimeout(() => reject(Error('Player library timed out.')), 12000); }); }
 function youtubeAPI() { if (window.YT?.Player)
@@ -324,7 +332,7 @@ async function loadMedia(s) { $('retryMedia').hidden = true; const generation = 
             return;
         if (!window.Hls?.isSupported())
             throw Error('HLS is not supported on this device.');
-        hls = new Hls({ enableWorker: true, lowLatencyMode: false, maxBufferLength: 45 });
+        directBad=directGood=0;directCap=-1;hls = new Hls({enableWorker:true,lowLatencyMode:false,maxBufferLength:30,maxMaxBufferLength:60,abrEwmaDefaultEstimate:500000,abrBandWidthFactor:.68,abrBandWidthUpFactor:.60});
         let attempts = 0;
         hls.on(Hls.Events.ERROR, (_, data) => { if (generation !== loading || !data.fatal)
             return; if (attempts++ < 2) {
@@ -403,7 +411,11 @@ function setTime(t) { lastHardSeek = performance.now(); try {
 catch { } }
 function applyState(force = false) { if (!joined || !state?.url || mediaError)
     return; if (!state.playing)
-    pauseLocal(); if (!playerReady || blocked || seeking)
+    pauseLocal();
+    // Explicit seeks must be able to escape a stalled position. Ordinary buffering/state
+    // updates are not user seeks and must not bypass drift correction throttling.
+    if(force&&!seeking&&!blocked&&!isYT()&&video.readyState>=1){const desired=target();if(Math.abs(desired-mediaTime())>.15){setTime(desired);if(video.readyState<3||video.seeking)setReady(false);return;}}
+    if (!playerReady || blocked || seeking)
     return; const t = target(), delta = t - mediaTime(); if (!state.playing) {
     if (Math.abs(delta) > .15 && !video.seeking && (force || performance.now()-lastHardSeek>1200))
         setTime(t);
@@ -422,11 +434,11 @@ else if (Math.abs(delta) > .15) {
 else
     video.playbackRate = 1; playLocal(); }
 for (const evt of ['canplay', 'canplaythrough', 'playing'])
-    video.addEventListener(evt, () => { if (!isYT() && state?.url && video.currentSrc) {
+    video.addEventListener(evt, () => { if (!isYT() && state?.url && video.currentSrc && !video.seeking) {
         setReady(true);
         applyState();
     } });
-video.addEventListener('waiting', () => { if (!isYT() && state?.url && state.want && !video.seeking)
+video.addEventListener('waiting', () => { if (!isYT() && state?.url && state.want)
     setReady(false); });
 video.addEventListener('seeked', () => { if (!isYT() && video.readyState >= 3) {
     setReady(true);
@@ -548,8 +560,10 @@ function updateAudioStatus() {
     $('shareUnlock').hidden = !shareOwner || !movie || (mine && !monitorHost) || (!moviePlayError && !output.paused);
     $('cinemaAudio').hidden = !(audioBlocked || (layout!==3 && (moviePlayError || blocked)));
 }
+const pendingMediaPlays=new WeakMap();
+function playOutput(el,userGesture=false){const src=el.srcObject,existing=pendingMediaPlays.get(el);if(!userGesture&&existing?.src===src)return existing.promise;const task={src};try{task.promise=el.play();}catch(error){task.promise=Promise.reject(error);}pendingMediaPlays.set(el,task);task.promise.then(()=>{if(pendingMediaPlays.get(el)===task)pendingMediaPlays.delete(el);},()=>{if(pendingMediaPlays.get(el)===task)pendingMediaPlays.delete(el);});return task.promise;}
 function unlockCallAudio(userGesture=false) { if (audioBlocked && !userGesture) return Promise.resolve(); if (!liveAudio(remoteVoice))
-    return Promise.resolve(); const voiceGeneration = callAudio.srcObject; callAudio.muted = partnerMuted; callAudio.volume = +$('callVolume').value; if(!callAudio.paused && !audioBlocked) return Promise.resolve(); return callAudio.play().then(() => { if (callAudio.srcObject !== voiceGeneration) return; audioBlocked = false; voicePlayError = false; updateAudioStatus(); }).catch(() => { if (callAudio.srcObject !== voiceGeneration) return; audioBlocked = true; voicePlayError = true; updateAudioStatus(); }); }
+    return Promise.resolve(); const voiceGeneration = callAudio.srcObject; callAudio.muted = partnerMuted; callAudio.volume = +$('callVolume').value; if(!callAudio.paused && !audioBlocked) return Promise.resolve(); if(!userGesture&&pendingMediaPlays.get(callAudio)?.src===voiceGeneration)return Promise.resolve(); return playOutput(callAudio,userGesture).then(() => { if (callAudio.srcObject !== voiceGeneration) return; audioBlocked = false; voicePlayError = false; updateAudioStatus(); }).catch(() => { if (callAudio.srcObject !== voiceGeneration) return; audioBlocked = true; voicePlayError = true; updateAudioStatus(); }); }
 // Guest video and captured movie audio share one playback element. Voice stays separate.
 function setMovieOutput(userGesture=false) {
     const mine = shareOwner === clientId, active = !!shareOwner;
@@ -572,7 +586,7 @@ function setMovieOutput(userGesture=false) {
     output.volume = +$('movieVolume').value;
     if (!output.paused && !moviePlayError) {updateAudioStatus();return Promise.resolve();}
     const generation = output.srcObject;
-    return output.play().then(() => { if (output.srcObject === generation) {
+    if(!userGesture&&pendingMediaPlays.get(output)?.src===generation)return Promise.resolve(); return playOutput(output,userGesture).then(() => { if (output.srcObject === generation) {
         moviePlayError = false;
         updateAudioStatus();
     } }).catch(() => { if (output.srcObject === generation) {
@@ -620,7 +634,7 @@ function destroyPeer() { clearTimeout(reconnectRTC); peerChain=Promise.resolve()
 } audioBlocked = false; $('callUnlock').hidden = true; if (shareOwner !== clientId)
     sharedMovie.srcObject = null; statPrev.clear(); renderLatency({}); remoteFlags = { video: false, audio: false }; $('remoteVideo').srcObject = null; updateCameras(); }
 function setupPeer() { if (!peerId || !window.RTCPeerConnection)
-    return; const p = new RTCPeerConnection({ iceServers, bundlePolicy: "max-bundle" }); pc = p; p.shareSyncStream = new MediaStream(); p.recoveryCount = 0; p.offerBusy=false; p.createdAt=performance.now(); p.syncDirty=false; p.syncRunning=false; const initiating = clientId < peerId; remoteStream = new MediaStream(); remoteVoice = new MediaStream(); remoteShare = new MediaStream(); remoteMovieAudio = new MediaStream(); $('remoteVideo').srcObject = remoteStream; callAudio.srcObject = remoteVoice; p.pendingCandidates = []; p.senders = {}; p.mediaChain = Promise.resolve(); p.ontrack = e => { if (pc !== p)
+    return; const p = new RTCPeerConnection({ iceServers, bundlePolicy: "max-bundle" }); pc = p; p.linkPolicy=createLinkPolicy(); p.shareSyncStream = new MediaStream(); p.recoveryCount = 0; p.offerBusy=false; p.createdAt=performance.now(); p.syncDirty=false; p.syncRunning=false; const initiating = clientId < peerId; remoteStream = new MediaStream(); remoteVoice = new MediaStream(); remoteShare = new MediaStream(); remoteMovieAudio = new MediaStream(); $('remoteVideo').srcObject = remoteStream; callAudio.srcObject = remoteVoice; p.pendingCandidates = []; p.senders = {}; p.mediaChain = Promise.resolve(); p.ontrack = e => { if (pc !== p)
     return; const index = p.getTransceivers().indexOf(e.transceiver), k = slots[index]; if (!k)
     return; const stream = k === 'shareAudio' ? remoteMovieAudio : k === 'shareVideo' ? remoteShare : k === 'audio' ? remoteVoice : remoteStream; for (const old of stream.getTracks())
     if (old.kind === e.track.kind && old.id !== e.track.id)
@@ -732,6 +746,7 @@ function handleSignal(m) { const owner=pc; if (m.topology!==topology || m.from!=
     return;
 } if (s.description) {
     await p.setRemoteDescription(s.description);
+    p.tuning=new WeakMap();
     if (pc !== p)
         return;
     if (s.description.type === 'offer') {
@@ -821,12 +836,12 @@ finally {
     updateCameras();
     unlockCallAudio();
 } }
-function updateCameras() { const local = tracks.video?.readyState === 'live' && localFlags.video, rv = remoteStream?.getVideoTracks()[0], ra = remoteVoice?.getAudioTracks()[0], remote = !!peerId && !!rv && !rv.muted && rv.readyState === 'live' && remoteFlags.video; const lv = $('localVideo'); if (local && lv.srcObject?.getVideoTracks()[0] !== tracks.video) {
+function updateCameras() { const remotePaused=!!peerId&&clockNow()-peerNetAt<6500&&peerNet.camPaused===1; const local = tracks.video?.readyState === 'live' && localFlags.video, rv = remoteStream?.getVideoTracks()[0], ra = remoteVoice?.getAudioTracks()[0], remote = !!peerId && !!rv && !rv.muted && rv.readyState === 'live' && remoteFlags.video && !remotePaused; const lv = $('localVideo'); if (local && lv.srcObject?.getVideoTracks()[0] !== tracks.video) {
     lv.srcObject = new MediaStream([tracks.video]);
     lv.play().catch(() => { });
 }
 else if (!local)
-    lv.srcObject = null; lv.classList.toggle('visible', local); $('localAvatar').hidden = local; $('localCam').classList.toggle('live', localFlags.video || localFlags.audio); $('localStatus').textContent = local ? 'Live' : localFlags.audio ? 'Mic on' : 'Camera off'; $('remoteVideo').classList.toggle('visible', remote && !partnerHidden); $('remoteAvatar').hidden = remote && !partnerHidden; $('remoteCam').classList.toggle('live', remote || remoteFlags.audio); $('remoteStatus').textContent = partnerHidden ? 'Hidden locally' : !peerId ? 'Waiting' : pc?.connectionState === 'failed' ? 'Relay needed' : remote ? 'Live' : remoteFlags.video ? 'Connecting camera…' : remoteFlags.audio ? 'Mic on' : 'Camera off'; $('camera').setAttribute('aria-pressed', String(localFlags.video)); $('mic').setAttribute('aria-pressed', String(localFlags.audio)); $('callStatus').textContent = [deviceErrors.video, deviceErrors.audio, audioBlocked ? 'Tap Enable call audio to hear your partner.' : '', peerId ? (remoteFlags.audio ? ra && !ra.muted ? 'Partner mic receiving' : 'Partner mic connecting…' : 'Partner mic off') : 'Waiting for partner'].filter(Boolean).join(' · '); updateAudioStatus(); refreshTileControls(); }
+    lv.srcObject = null; lv.classList.toggle('visible', local); $('localAvatar').hidden = local; $('localCam').classList.toggle('live', localFlags.video || localFlags.audio); $('localStatus').textContent = local ? (encodingPaused(pc,'video')&&pc?.connectionState==='connected'?'Sending paused':'Live') : localFlags.audio ? 'Mic on' : 'Camera off'; $('remoteVideo').classList.toggle('visible', remote && !partnerHidden); $('remoteAvatar').hidden = remote && !partnerHidden; $('remoteCam').classList.toggle('live', remote || remoteFlags.audio); $('remoteStatus').textContent = partnerHidden ? 'Hidden locally' : remotePaused&&remoteFlags.video?'Network saving': !peerId ? 'Waiting' : pc?.connectionState === 'failed' ? 'Relay needed' : remote ? 'Live' : remoteFlags.video ? 'Connecting camera…' : remoteFlags.audio ? 'Mic on' : 'Camera off'; $('camera').setAttribute('aria-pressed', String(localFlags.video)); $('mic').setAttribute('aria-pressed', String(localFlags.audio)); $('callStatus').textContent = [deviceErrors.video, deviceErrors.audio, audioBlocked ? 'Tap Enable call audio to hear your partner.' : '', peerId ? (remoteFlags.audio ? ra && !ra.muted ? 'Partner mic receiving' : 'Partner mic connecting…' : 'Partner mic off') : 'Waiting for partner'].filter(Boolean).join(' · '); updateAudioStatus(); refreshTileControls(); }
 $('camera').onclick = () => toggleTrack('video');
 $('mic').onclick = () => toggleTrack('audio');
 $('heart').onclick = () => TwoSeatsCouple.react('heart');
@@ -1026,64 +1041,90 @@ window.addEventListener('pagehide', () => { stopSharing(true); for (const t of O
     t?.stop(); ws?.close(); });
 function outTrack(k) { if (k === 'shareAudio')
     return shareOwner === clientId ? liveAudio(shareStream) : null; if (k === 'shareVideo')
-    return shareOwner === clientId ? shareStream?.getVideoTracks()[0] || null : null; return tracks[k]?.readyState === 'live' ? tracks[k] : null; }
+    return shareOwner === clientId ? shareStream?.getVideoTracks().find(t=>t.readyState==='live') || null : null; return tracks[k]?.readyState === 'live' ? tracks[k] : null; }
 async function attachShare() { await syncOutgoing(); }
 // Use native WebRTC congestion control; the application only sets conservative ceilings.
-const qualityProfiles = { auto: { bitrate: 6500000, fps: 24, scale: 1, hint: 'motion', degradation: 'maintain-resolution' }, hd: { bitrate: 8000000, fps: 30, scale: 1, hint: 'detail', degradation: 'maintain-resolution' }, balanced: { bitrate: 4000000, fps: 24, scale: 1, hint: 'motion', degradation: 'balanced' }, smooth: { bitrate: 2000000, fps: 20, scale: 1.5, hint: 'motion', degradation: 'balanced' } };
-const autoTiers = [{ bitrate: 900000, fps: 15, scale: 1.5, degradation: 'balanced' }, { bitrate: 1600000, fps: 18, scale: 1, degradation: 'maintain-resolution' }, { bitrate: 2800000, fps: 24, scale: 1, degradation: 'maintain-resolution' }, { bitrate: 4500000, fps: 24, scale: 1, degradation: 'maintain-resolution' }, { bitrate: 6500000, fps: 24, scale: 1, degradation: 'maintain-resolution' }];
-let autoTier = 2, betterSamples = 0, worseSamples = 0;
-function targetTier(bps) { if (!Number.isFinite(bps) || bps <= 0)
-    return null; const usable = bps * .78 - 400000; return usable >= 6500000 ? 4 : usable >= 4500000 ? 3 : usable >= 2800000 ? 2 : usable >= 1600000 ? 1 : 0; }
-function adaptTier(bps, loss, queueDelay=0) { let target = targetTier(bps); if ((Number.isFinite(loss) && loss > 5) || queueDelay>100)
-    target = Math.min(target ?? autoTier, Math.max(0, autoTier - 1)); if (target === null)
-    return false; if (target < autoTier) {
-    betterSamples = 0;
-    if (++worseSamples >= 2) {
-        autoTier = target;
-        worseSamples = 0;
-        return true;
-    }
+// A single directional budget for all RTP streams. Estimates are not guaranteed throughput.
+// Reserve 25% for overhead, retransmission, signaling and variability. All quality presets obey the budget.
+const qualityProfiles = { auto:{bitrate:6500000,fps:24}, hd:{bitrate:8000000,fps:30}, balanced:{bitrate:4000000,fps:24}, smooth:{bitrate:1200000,fps:20} };
+const linkBudgets=[75000,180000,400000,900000,1800000,3500000,6000000,10500000];
+function targetTier(bps) {
+    if(!Number.isFinite(bps)||bps<0)return null;
+    const usable=bps*.75;
+    for(let i=linkBudgets.length-1;i>=0;i--)if(linkBudgets[i]<=usable)return i;return 0;
 }
-else if (target > autoTier) {
-    worseSamples = 0;
-    if (++betterSamples >= 5) {
-        autoTier++;
-        betterSamples = 0;
-        return true;
-    }
+function createLinkPolicy(){return {tier:3,better:0,worse:0,budget:linkBudgets[3],estimate:null,missing:0};}
+function updateLinkPolicy(policy,bps,loss,queueDelay=0,cpu=false){
+    const measured=targetTier(bps), severe=(Number.isFinite(loss)&&loss>=10)||queueDelay>=250;
+    const pressure=severe||(Number.isFinite(loss)&&loss>3)||queueDelay>100||cpu;
+    let target=measured;
+    // Some browsers omit BWE. Do not assume a fast link; slowly restore only the startup tier
+    // after sustained healthy receiver feedback, and never while CPU/network pressure persists.
+    policy.missing=measured===null?policy.missing+1:0;
+    if(measured===null&&!pressure&&Number.isFinite(loss)&&loss<=1&&policy.missing>=5)target=Math.max(policy.tier,3);
+    if(pressure)target=Math.min(target??policy.tier,Math.max(0,policy.tier-(severe?2:1)));
+    const previous=policy.tier, oldBudget=policy.budget;
+    if(target!==null&&target<policy.tier){policy.better=0;if(severe||target<=1||++policy.worse>=2){policy.tier=target;policy.worse=0;}}
+    else if(target!==null&&target>policy.tier&&!pressure){policy.worse=0;if(++policy.better>=5){policy.tier++;policy.better=0;}}
+    else{policy.better=policy.worse=0;}
+    // Fast protection even before a tier change; never increase above a confirmed tier.
+    policy.estimate=measured===null?null:bps;
+    const fallback=policy.missing>=9&&Number.isFinite(loss)&&loss<=1&&!pressure?linkBudgets[Math.min(policy.tier,3)]:oldBudget;
+    const next=Math.min(linkBudgets[policy.tier], measured===null?fallback:Math.floor(bps*.75/25000)*25000);
+    policy.budget=Math.max(0,next);
+    return previous!==policy.tier||oldBudget!==policy.budget;
 }
-else {
-    betterSamples = 0;
-    worseSamples = 0;
-} return false; }
-function selectedQuality() { return shareQuality === 'auto' ? { ...qualityProfiles.auto, ...autoTiers[autoTier] } : qualityProfiles[shareQuality]; }
-async function tuneSender(sender, options, hint) { if (!sender?.track)
-    return; try {
-    if (hint)
-        sender.track.contentHint = hint;
-    const params = sender.getParameters();
-    if (!params.encodings?.length)
-        return;
-    const enc = params.encodings[0];
-    for (const k of ['maxBitrate', 'maxFramerate', 'scaleResolutionDownBy', 'priority', 'networkPriority'])
-        if (options[k] !== undefined)
-            enc[k] = options[k];
-    if (options.degradation)
-        params.degradationPreference = options.degradation;
-    try { await sender.setParameters(params); } catch(error) {
-        // Older engines may reject priority/degradation hints; retain basic rate caps.
-        const fallback=sender.getParameters(); if(!fallback.encodings?.length) throw error;
-        for(const k of ['maxBitrate','maxFramerate','scaleResolutionDownBy']) if(options[k]!==undefined) fallback.encodings[0][k]=options[k];
-        await sender.setParameters(fallback);
-    }
+function mediaPlan(budget,{voice=false,camera=false,movieAudio=false,movieVideo=false,preset='auto'}={}){
+    const q=qualityProfiles[preset]||qualityProfiles.auto;
+    let remaining=Math.max(0,budget);
+    // Keep speech viable before allocating movie audio, then visual media.
+    const voiceRate=voice?Math.min(budget<250000?32000:40000,Math.max(16000,Math.floor(remaining*.55)),movieAudio?Math.max(16000,budget-24000):Infinity):0;remaining=Math.max(0,remaining-voiceRate);
+    const audioCeiling=budget<250000?32000:budget<500000?48000:budget<1000000?64000:112000;
+    const audioRate=movieAudio?Math.min(audioCeiling,Math.max(24000,Math.floor(remaining*.55))):0;remaining=Math.max(0,remaining-audioRate);
+    let cam=0,movie=0;
+    if(camera&&remaining>=40000)cam=movieVideo?(remaining>=125000?Math.min(280000,Math.max(40000,Math.floor(remaining*.20))):0):Math.min(650000,remaining);
+    if(cam<40000)cam=0;
+    remaining-=cam;
+    if(movieVideo&&remaining>=85000)movie=Math.min(q.bitrate,remaining);
+    if(!movie&&camera&&remaining>=40000){cam=Math.min(movieVideo?120000:650000,cam+remaining);}
+    const cameraFps=cam<80000?5:cam<150000?10:cam<300000?15:20;
+    const movieFps=movie<180000?8:movie<450000?12:movie<1000000?18:q.fps;
+    return {voiceRate,audioRate,cam,movie,cameraFps,movieFps,cameraScale:cam<80000?3:cam<180000?2:1,movieScale:movie<180000?4:movie<450000?3:movie<1000000?2:movie<2200000?1.5:1};
 }
-catch (e) {
-    console.debug('Browser-managed media quality', e);
-} }
-async function configureMedia(p) { if (p.signalingState !== 'stable')
-    return; const q = selectedQuality(), sharing = !!shareOwner; await tuneSender(p.senders?.video, { maxBitrate: sharing ? (autoTier < 2 ? 150000 : 280000) : 450000, maxFramerate: sharing ? 15 : 20 }, 'motion'); await tuneSender(p.senders?.audio, { maxBitrate: 40000, priority:'high', networkPriority:'high' }, 'speech'); await tuneSender(p.senders?.shareAudio, { maxBitrate: 112000, priority:'high', networkPriority:'high' }, 'music'); await tuneSender(p.senders?.shareVideo, { maxBitrate: q.bitrate, maxFramerate: q.fps, scaleResolutionDownBy: q.scale, degradation: q.degradation, priority:'medium' }, q.hint); }
-$('shareQuality').onchange = () => { shareQuality = $('shareQuality').value; betterSamples = worseSamples = 0; syncOutgoing(); };
+function encodingPaused(p,k){try{return p?.senders?.[k]?.getParameters().encodings?.[0]?.active===false;}catch{return false;}}
+function peerPlan(p){return mediaPlan(p?.linkPolicy?.budget??linkBudgets[3],{voice:!!outTrack('audio'),camera:!!outTrack('video'),movieAudio:!!outTrack('shareAudio'),movieVideo:!!outTrack('shareVideo'),preset:shareQuality});}
+async function tuneSender(sender, options, hint, p) {
+    if(!sender?.track||pc!==p)return;
+    const track=sender.track;
+    p.tuning??=new WeakMap();
+    const key=JSON.stringify(options), old=p.tuning.get(sender);
+    if(old?.track===track&&old.key===key)return;
+    try {
+        if(hint&&track.contentHint!==hint)track.contentHint=hint;
+        const params=sender.getParameters();if(!params.encodings?.length)return;
+        const basic=['maxBitrate','maxFramerate','scaleResolutionDownBy','active'];
+        for(const k of [...basic,'priority','networkPriority'])if(options[k]!==undefined)params.encodings[0][k]=options[k];
+        if(options.degradation)params.degradationPreference=options.degradation;
+        try{await sender.setParameters(params);}catch(error){
+            if(pc!==p||sender.track!==track)return;
+            const fallback=sender.getParameters();if(!fallback.encodings?.length)return;
+            for(const k of basic)if(options[k]!==undefined)fallback.encodings[0][k]=options[k];
+            await sender.setParameters(fallback);
+        }
+        if(pc===p&&sender.track===track)p.tuning.set(sender,{track,key});
+    }catch(e){console.debug('Browser-managed media quality',e);}
+}
+async function configureMedia(p){
+    if(pc!==p||p.signalingState!=='stable')return;
+    const q=peerPlan(p);p.plan=q;
+    await tuneSender(p.senders?.audio,{maxBitrate:Math.max(16000,q.voiceRate),priority:'high',networkPriority:'high'},'speech',p);
+    await tuneSender(p.senders?.shareAudio,{maxBitrate:Math.max(24000,q.audioRate),priority:'high',networkPriority:'high'},'music',p);
+    await tuneSender(p.senders?.video,{active:q.cam>0,maxBitrate:Math.max(40000,q.cam),maxFramerate:q.cameraFps,scaleResolutionDownBy:q.cameraScale,priority:'low',degradation:'balanced'},'motion',p);
+    await tuneSender(p.senders?.shareVideo,{active:q.movie>0,maxBitrate:Math.max(85000,q.movie),maxFramerate:q.movieFps,scaleResolutionDownBy:q.movieScale,degradation:'balanced',priority:'medium'},'motion',p);
+}
+$('shareQuality').onchange = () => { shareQuality = $('shareQuality').value; syncOutgoing(); };
 function renderSharing() {
+    renderBandwidthNotice();
     const active = !!shareOwner, mine = shareOwner === clientId;
     $('sharebar').hidden = !hostMode && !active && !shareStream;
     $('startShare').disabled = !joined || sharingPending || active || !navigator.mediaDevices?.getDisplayMedia;
@@ -1157,9 +1198,7 @@ $('startShare').onclick = async () => { if (sharingPending || shareOwner || !joi
         capturedAudio.onended = () => { setMovieOutput(); toast('Shared movie audio ended. Share the source tab again with audio.'); syncOutgoing(); };
     }
     const v = stream.getVideoTracks()[0];
-    autoTier = 2;
-    betterSamples = worseSamples = 0;
-    v.contentHint = selectedQuality().hint;
+    v.contentHint = 'motion';
     v.onended = () => { if (shareStream === stream)
         stopSharing(); };
     if (!stream.getAudioTracks().length)
@@ -1191,7 +1230,12 @@ function renderDots(id, m) { const el = $(id), n = signalLevel(m); el.dataset.le
     dot.classList.toggle('lit', i < n); const label = 'Connection: ' + signalLabels[n] + (n ? ' (' + n + '/5)' : '') + ' · estimated from latency, loss and jitter'; el.title = label; el.setAttribute('aria-label', label); }
 function netGrade(m) { const n = signalLevel(m); return [n ? signalLabels[n] : '—', n * 20, n >= 4 ? 'good' : n === 3 ? 'fair' : n ? 'poor' : '']; }
 function netText(m) { const f = (k, unit, d = 0) => Number.isFinite(m[k]) ? `${m[k].toFixed(d)}${unit}` : '—'; return `RTT ${f('rtt', ' ms')} · ↑ ${f('up', ' kb/s')} · ↓ ${f('down', ' kb/s')} · Loss ${f('loss', '%', 1)} · Jitter ${f('jitter', ' ms')}`; }
-function renderNetwork() { const l = joined && clockNow() - lastPong < 8000 ? localNet : {}, r = peerId && Date.now() - peerNetAt < 8000 ? peerNet : {}; renderDots('localSignal', l); renderDots('remoteSignal', r); $('settingsSummary').textContent = signalLevel(l) && signalLevel(r) ? `${signalLabels[signalLevel(l)]} · ${signalLabels[signalLevel(r)]}` : 'Waiting for measurements'; for (const [prefix, m] of [['netLocal', l], ['netPeer', r]]) {
+function renderBandwidthNotice(){
+    const el=$('bandwidthNotice');if(!el)return;
+    const paused=shareOwner&&((shareOwner===clientId&&pc?.connectionState==='connected'&&encodingPaused(pc,'shareVideo')&&!!outTrack('shareVideo'))||(shareOwner!==clientId&&clockNow()-peerNetAt<6500&&peerNet.moviePaused===1));
+    el.hidden=!paused;
+}
+function renderNetwork() { const l = joined && clockNow() - lastPong < 8000 ? localNet : {}, r = peerId && clockNow() - peerNetAt < 8000 ? peerNet : {}; renderDots('localSignal', l); renderDots('remoteSignal', r); $('settingsSummary').textContent = signalLevel(l) && signalLevel(r) ? `${signalLabels[signalLevel(l)]} · ${signalLabels[signalLevel(r)]}` : 'Waiting for measurements'; for (const [prefix, m] of [['netLocal', l], ['netPeer', r]]) {
     const [grade, score, cls] = netGrade(m);
     $(prefix + 'Quality').textContent = grade;
     const meter = $(prefix + 'Meter');
@@ -1208,15 +1252,15 @@ function renderNetwork() { const l = joined && clockNow() - lastPong < 8000 ? lo
         msg = 'Media jitter detected';
     else
         msg = 'No clear bottleneck in current measurements';
-} $('netDiagnosis').textContent = msg; const m = shareOwner === clientId ? r : l; const actual = shareStream?.getVideoTracks()[0]?.getSettings(); $('qualityStatus').textContent = shareOwner ? (actual?.width ? `Capture ${actual.width}×${actual.height} · ` : '') + (m.width ? `Guest receives ${m.width}×${m.height} · ` : '') + (Number.isFinite(m.shareRate) ? `${Math.round(m.shareRate)} kb/s movie traffic` : 'Waiting for movie statistics') + (shareOwner === clientId && shareQuality === 'auto' ? ` · Auto cap ${(selectedQuality().bitrate / 1000000).toFixed(1)} Mb/s` : '') : 'Auto cinema prioritizes movie quality and reduces camera traffic.'; if (shareOwner && Number.isFinite(m.shareRate) && m.shareRate < 1000 && m.width && m.width < 1280)
-    $('netDiagnosis').textContent = 'Low movie bitrate/resolution · check source, uplink or shared path'; $('netPath').textContent = `WebRTC RTT: ${Number.isFinite(l.iceRtt) ? Math.round(l.iceRtt) + ' ms' : '—'}${m.width ? ` · Received video ${m.width}×${m.height}${m.fps ? ' / ' + Math.round(m.fps) + ' fps' : ''}` : ''} · Media RTT is round-trip, not glass-to-glass delay.`; }
+} $('netDiagnosis').textContent = msg; const m = shareOwner === clientId ? r : l; const actual = shareStream?.getVideoTracks()[0]?.getSettings(); $('qualityStatus').textContent = shareOwner ? (actual?.width ? `Capture ${actual.width}×${actual.height} · ` : '') + (m.width ? `Guest receives ${m.width}×${m.height} · ` : '') + (Number.isFinite(m.shareRate) ? `${Math.round(m.shareRate)} kb/s movie traffic` : 'Waiting for movie statistics') + (shareOwner === clientId && pc?.plan ? ` · Movie target ${Math.round(pc.plan.movie/1000)} kb/s` : '') : 'Adaptive quality protects voice on every preset.'; if (shareOwner && Number.isFinite(m.shareRate) && m.shareRate < 1000 && m.width && m.width < 1280)
+    $('netDiagnosis').textContent = 'Low movie bitrate/resolution · check source, uplink or shared path'; const plan=pc?.plan; const status=$('mediaBudget');if(status){const text=plan?`Outgoing targets · camera ${plan.cam?Math.round(plan.cam/1000)+' kb/s':outTrack('video')?'temporarily paused':'off'} · movie ${plan.movie?Math.round(plan.movie/1000)+' kb/s':outTrack('shareVideo')?'temporarily paused':'off'} · audio prioritized`:'Media budget: waiting for connection';if(status.textContent!==text)status.textContent=text;} $('netPath').textContent = `WebRTC RTT: ${Number.isFinite(l.iceRtt) ? Math.round(l.iceRtt) + ' ms' : '—'}${m.width ? ` · Received video ${m.width}×${m.height}${m.fps ? ' / ' + Math.round(m.fps) + ' fps' : ''}` : ''} · Media RTT is round-trip, not glass-to-glass delay.`; }
 async function collectStats() { if (statsBusy)
     return; statsBusy = true; try {
     const p = pc;
     const m = {};
     if (Number.isFinite(localNet.rtt) && clockNow() - lastPong < 8000)
         m.rtt = localNet.rtt;
-    let available, queueDelay=0;
+    let available, queueDelay=0, cpuLimited=false;
     if (p && p.connectionState === 'connected') {
         const reports = await p.getStats();
         if (p !== pc)
@@ -1233,12 +1277,13 @@ async function collectStats() { if (statsBusy)
                     if(p.pathId!==a.id){p.pathId=a.id;p.rttFloor=m.iceRtt;}
                     p.rttFloor=Math.min(p.rttFloor??m.iceRtt,m.iceRtt);queueDelay=Math.max(0,m.iceRtt-p.rttFloor);
                 }
-                if (Number.isFinite(a.availableOutgoingBitrate) && a.availableOutgoingBitrate > 0)
+                if (Number.isFinite(a.availableOutgoingBitrate) && a.availableOutgoingBitrate >= 0)
                     available = a.availableOutgoingBitrate;
             }
             if (!['inbound-rtp', 'outbound-rtp'].includes(a.type))
                 continue;
             activeIds.add(a.id);
+            if(a.type==='outbound-rtp'&&(a.kind||a.mediaType)==='video'&&a.qualityLimitationReason==='cpu'&&a.active!==false)cpuLimited=true;
             const inbound = a.type === 'inbound-rtp', bytes = inbound ? a.bytesReceived : a.bytesSent, old = statPrev.get(a.id);
             if (old && a.timestamp > old.time && bytes >= old.bytes) {
                 const rate = (bytes - old.bytes) * 8 / (a.timestamp - old.time);
@@ -1290,9 +1335,10 @@ async function collectStats() { if (statsBusy)
     }
     if(p!==pc) return;
     localNet = m;
-    if (shareQuality === 'auto' && shareOwner === clientId && shareStream && adaptTier(available, Date.now() - peerNetAt < 8000 ? peerNet.loss : undefined,queueDelay))
-        syncOutgoing(p);
-    updateAudioStatus();
+    if(p?.linkPolicy&&p.connectionState==='connected'&&updateLinkPolicy(p.linkPolicy,available,clockNow()-peerNetAt<6500?peerNet.loss:undefined,queueDelay,cpuLimited))syncOutgoing(p);
+    updateDirectQuality(m);
+    if(p?.connectionState==='connected'&&p.plan){m.camPaused=Number(!!outTrack('video')&&encodingPaused(p,'video'));m.moviePaused=Number(!!outTrack('shareVideo')&&encodingPaused(p,'shareVideo'));}
+    updateCameras();renderBandwidthNotice();
     if (joined)
         send({ type: 'network', metrics: m });
     renderNetwork();

@@ -23,16 +23,10 @@ with sync_playwright() as p:
         assert page.locator('#localSignal i').count()==5
         assert page.locator('#remoteSignal i').count()==5
         assert page.evaluate('signalLevel({})')==0
-        assert page.evaluate('targetTier(900000)')==0
-        assert page.evaluate('targetTier(10000000)')==4
-        assert page.evaluate('adaptTier(900000,0)')==False
-        assert page.evaluate('adaptTier(900000,0)')==True
-        assert page.evaluate('autoTier')==0
-        assert page.evaluate('Array.from({length:5},()=>adaptTier(10000000,0)).at(-1)')==True
-        assert page.evaluate('autoTier')==1
-        assert page.evaluate('autoTier=3;betterSamples=worseSamples=0;adaptTier(10000000,0,160)')==False
-        assert page.evaluate('adaptTier(10000000,0,160)')==True
-        assert page.evaluate('autoTier')==2
+        assert page.evaluate('targetTier(100000)')==0
+        assert page.evaluate('targetTier(16000000)')==7
+        assert page.evaluate("(()=>{const p=createLinkPolicy();updateLinkPolicy(p,100000,0);return p.tier===0&&p.budget===75000})()")
+        assert page.evaluate("(()=>{const p=createLinkPolicy();updateLinkPolicy(p,16000000,0,300);return p.tier===1})()")
         assert page.evaluate('signalLevel({rtt:20,iceRtt:600})')==1
         page.evaluate("renderLatency({relay:1,iceRtt:55,videoBuffer:30,audioBuffer:10})")
         assert 'TURN relay' in page.locator('#latencyDetails').text_content()

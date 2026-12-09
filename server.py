@@ -40,7 +40,7 @@ class Outbox:
 
 
 def position(s): return max(0,s['position']+((now()-s['at'])/1000 if s['playing'] else 0))
-def new_state(): return dict(url='',kind='',position=0,at=now(),playing=False,want=False,rev=0,media=0)
+def new_state(): return dict(url='',kind='',position=0,at=now(),playing=False,want=False,rev=0,media=0,seekSerial=0)
 def valid_url(value):
     if not isinstance(value,str) or len(value)>4096: return False
     try:
@@ -187,7 +187,7 @@ async def socket(request):
                     continue
                 if t=='network':
                     if not room.couple_allowed(cid,'network',.5): continue
-                    raw=d.get('metrics'); allowed={'rtt':5000,'iceRtt':10000,'up':1000000,'down':1000000,'loss':100,'jitter':10000,'fps':240,'width':10000,'height':10000,'shareRate':1000000,'voiceRate':1000000,'movieAudioRate':1000000,'videoBuffer':10000,'audioBuffer':10000,'relay':1}
+                    raw=d.get('metrics'); allowed={'rtt':5000,'iceRtt':10000,'up':1000000,'down':1000000,'loss':100,'jitter':10000,'fps':240,'width':10000,'height':10000,'shareRate':1000000,'voiceRate':1000000,'movieAudioRate':1000000,'videoBuffer':10000,'audioBuffer':10000,'relay':1,'camPaused':1,'moviePaused':1}
                     if isinstance(raw,dict):
                         clean={k:round(v,2) for k,v in raw.items() if k in allowed and number(v) and 0<=v<=allowed[k]}
                         await room.broadcast({'type':'network','from':cid,'metrics':clean}); continue
@@ -195,7 +195,7 @@ async def socket(request):
                     if room.share==cid: await room.publish(); continue
                     if room.share and room.share!=cid:
                         await room.send(ws,{'type':'notice','message':'Your partner is already sharing.'}); continue
-                    room.share=cid; room.share_request=None; room.ready.clear(); room.update(url='',kind='',media=s['media']+1,position=0,playing=False,want=False); await room.publish(); continue
+                    room.share=cid; room.share_request=None; room.ready.clear(); room.update(url='',kind='',media=s['media']+1,seekSerial=0,position=0,playing=False,want=False); await room.publish(); continue
                 if t=='share_stop':
                     if room.share==cid: room.share=None; room.share_request=None; await room.publish()
                     continue
@@ -240,7 +240,7 @@ async def socket(request):
                     url=d.get('url'); kind=d.get('kind')
                     if not valid_url(url) or kind not in ('video','hls','youtube'):
                         await room.send(ws,{'type':'notice','message':'Use a supported HTTPS video URL.'}); continue
-                    room.share=None; room.share_request=None; room.ready.clear(); room.update(url=url,kind=kind,media=s['media']+1,position=0,playing=False,want=False)
+                    room.share=None; room.share_request=None; room.ready.clear(); room.update(url=url,kind=kind,media=s['media']+1,seekSerial=0,position=0,playing=False,want=False)
                 elif t=='ready' and type(d.get('media')) is int and d.get('media')==s['media'] and s['url']:
                     ready=d.get('ready') is True
                     if ready==(room.ready.get(cid)==s['media']): continue
@@ -254,7 +254,7 @@ async def socket(request):
                     if not s['want'] and not s['playing']: continue
                     room.update(want=False,playing=False)
                 elif t=='seek' and type(d.get('media')) is int and d.get('media')==s['media'] and s['url'] and number(d.get('position')):
-                    room.update(position=min(86400,max(0,d['position'])))
+                    room.update(position=min(86400,max(0,d['position'])),seekSerial=s['seekSerial']+1)
                 elif t=='ended' and s['url'] and type(d.get('media')) is int and d.get('media')==s['media']:
                     if number(d.get('position')) and abs(position(s)-d['position'])<3: room.update(want=False,playing=False,position=max(0,d['position']))
                 else: continue

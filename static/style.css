@@ -203,8 +203,9 @@ body.cinema-active :is(.top,#room > :not(#cinema),#toast) { visibility: hidden; 
 .cinema.immersive .cinema-feedback:not([hidden]),.cinema.immersive .cinema-audio:not([hidden]) { display: block; position: absolute; z-index: 11; left: 50%; transform: translateX(-50%); width: max-content; max-width: 85%; text-align: center; background: #181a21ef; border: 1px solid var(--line-strong); border-radius: .8rem; padding: .6rem .8rem; font-size: .8125rem; }
 .cinema-feedback { bottom: max(5rem,calc(env(safe-area-inset-bottom,0px) + 4.5rem)); pointer-events: none; overflow-wrap: anywhere; }
 .cinema-audio { top: max(12px,env(safe-area-inset-top,0px)); }
-.cinema.immersive :is(.share-controls,.direct-skip):not([hidden]) { position: absolute; z-index: 9; top: max(3.65rem,calc(env(safe-area-inset-top,0px) + 3.15rem)); left: max(12px,env(safe-area-inset-left,0px)); max-width: calc(100% - 8rem); background: #171a21ef; border: 1px solid var(--line-strong); border-radius: .75rem; }
-.cinema.immersive .share-controls { width: 19rem; }
+.cinema.immersive .direct-skip:not([hidden]) { position: absolute; z-index: 9; top: max(3.65rem,calc(env(safe-area-inset-top,0px) + 3.15rem)); left: max(12px,env(safe-area-inset-left,0px)); max-width: calc(100% - 8rem); background: #171a21ef; border: 1px solid var(--line-strong); border-radius: .75rem; }
+/* Keep shared-tab playback requests in the normal room only. */
+.cinema.immersive #shareControls { display: none !important; }
 .cinema.call-only.immersive .cameras { display: grid !important; inset: 0; height: 100%; max-height: none; aspect-ratio: auto; width: 100%; }
 .cinema.call-only.immersive .camlabel { display: flex !important; }
 .cinema.call-only.immersive .cinema-surface { display: none !important; }
@@ -403,3 +404,8 @@ body.cinema-active :is(.top,#room > :not(#cinema),#toast) { visibility: hidden; 
   .room.source-hidden .cinema { --stage-max:max(18rem,calc(100dvh - 14rem)); }
 }
 @media(max-width:48em) and (orientation:landscape) { .stage,.cinema.call-only .cameras { max-height:max(13rem,calc(100dvh - 6rem)); } }
+
+/* v12: only show a small noninteractive notice when the adaptive budget suspends movie video. */
+.bandwidth-notice {position:absolute;inset:auto max(12px,env(safe-area-inset-right)) max(65px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));z-index:5;width:fit-content;max-width:calc(100% - 24px);margin-inline:auto;padding:.5rem .75rem;background:#17181deb;color:#f5f5f7;border:1px solid #ffffff29;border-radius:10px;font-size:.75rem;text-align:center;pointer-events:none;}
+.cinema.call-only .bandwidth-notice {display:none!important;}
+#mediaBudget {flex-basis:100%;color:var(--muted);}
